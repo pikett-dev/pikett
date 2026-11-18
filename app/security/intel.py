@@ -232,21 +232,29 @@ class IntelCheck(CheckBase):
             grouped.setdefault((kev.cve, finding.scope), []).append((finding, kev))
         firing = []
         for (cve, scope), items in grouped.items():
-            finding, kev = items[0]
-            where = ", ".join(sorted({f.services or f.target for f, _ in items}))
-            fixed = finding.fixed_version or self._locale.t("security.intel.none_yet")
+            kev = items[0][1]
+            # One CVE can sit in different packages (libxslt here, chromium there): each package keeps its own
+            # version, places and fix instead of borrowing them from the first finding.
+            packages: dict[tuple[str, str, str], set[str]] = {}
+            for f, _ in items:
+                packages.setdefault((f.package, f.installed_version, f.fixed_version), set()).add(
+                    f.services or f.target
+                )
+            affected = " ".join(
+                self._locale.t(
+                    "security.intel.exploited_package",
+                    package=package,
+                    version=version,
+                    where=", ".join(sorted(places)),
+                    fixed=fixed or self._locale.t("security.intel.none_yet"),
+                )
+                for (package, version, fixed), places in sorted(packages.items())
+            )
             firing.append(
                 Signal(
                     labels={"cve": cve, "scope": scope},
                     summary=self._locale.t(
-                        "security.intel.exploited",
-                        cve=cve,
-                        name=kev.name,
-                        package=finding.package,
-                        version=finding.installed_version,
-                        where=where,
-                        scope=scope,
-                        fixed=fixed,
+                        "security.intel.exploited", cve=cve, name=kev.name, scope=scope, affected=affected
                     ),
                     link=f"https://nvd.nist.gov/vuln/detail/{cve}",
                 )

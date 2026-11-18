@@ -69,6 +69,38 @@ async def test_a_finding_in_kev_opens_a_p1_with_cve_service_and_fixed_version(se
     assert pager.pages == [("Alice", False)]
 
 
+async def test_one_cve_in_two_packages_names_each_package_with_its_own_services_and_fix(
+    sessions, signals, clock, pager
+):
+    libxslt = {"package": "libxslt", "installed_version": "1.1.43-r3", "fixed_version": "1.1.43-r4"}
+    await add_findings(
+        sessions,
+        clock,
+        finding("CVE-2026-1", services="a", **libxslt),
+        finding("CVE-2026-1", services="b", target="other:latest", **libxslt),
+        finding(
+            "CVE-2026-1",
+            package="chromium",
+            installed_version="156.0",
+            fixed_version="",
+            services="menu",
+            target="menu:latest",
+        ),
+    )
+    check = IntelCheck(sessions, signals, clock, FakeIntel(kev=[kev("CVE-2026-1")]), locale=EN)
+
+    await check.refresh(clock.now)
+    await check.periodic(clock.now)
+
+    [incident] = await open_incidents(sessions)  # still one P1 per CVE and server
+    summary = incident.annotations["summary"]
+    assert summary == (
+        "CVE-2026-1 is being actively exploited (CISA KEV: OpenSSL Heap Overflow). Affected in app-1: "
+        "chromium 156.0 in menu. Fixed version: none yet. "
+        "libxslt 1.1.43-r3 in a, b. Fixed version: 1.1.43-r4."
+    )
+
+
 async def test_a_new_finding_with_a_known_kev_entry_opens_the_p1_without_waiting_for_the_next_fetch(
     sessions, signals, clock
 ):
