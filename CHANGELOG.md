@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.6.5 - 2026-11-18
+
+No settings or schema changes. Deploy the release; nothing else is required. The page header shows `v0.6.5` once it runs.
+
 - **Fix: the exploited-vulnerability alert names the right package.** One CVE can sit in different packages (`libxslt` in one container, `chromium` in another). The P1 summary took package, version and fixed version from the first finding but listed the containers of all findings, so it read "libxslt 1.1.43-r3 in app-1, app-2" although `app-2` runs `chromium`. Every package now gets its own sentence with its version, its containers and its fixed version, and the summary reads "Affected in <server>: ..." instead of claiming the exploitation happens there. The incident is still one per CVE and server. The incident page shows the corrected text at the next five-minute check; a Slack post that already went out keeps its old wording.
 
 ## 0.6.4 - 2026-11-18
