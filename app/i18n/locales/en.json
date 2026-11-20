@@ -536,6 +536,7 @@
   "web.incident.resolved": "Resolved",
   "web.incident.acked": "Taken over by",
   "web.incident.rule": "Rule",
+  "web.incident.rule_group": "(group {group})",
   "web.incident.known_before": "Known problem: the solution from ",
   "web.incident.known_after": " was named in the thread, no automatic analysis ran.",
   "web.incident.ai": "AI analysis",

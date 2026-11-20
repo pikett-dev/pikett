@@ -32,6 +32,7 @@ from app.notify.base import ChatNotifier, Pager
 from app.notify.ntfy import NtfyPager
 from app.notify.slack import ButtonActions, LogNotifier, SlackNotifier
 from app.oncall import OnCall, utcnow
+from app.rules import VmalertRules
 from app.security.signals import Signals
 from app.security.wiring import build_security
 from app.web import legacy, pages
@@ -171,6 +172,7 @@ def create_app(
             )
             app.state.action_jobs = action_jobs
             app.state.people = {p.slack_user_id: p.name for p in settings.oncall_people}
+            app.state.rules = VmalertRules(client, settings.vmalert_url) if settings.vmalert_url else None
             app.state.runner_tokens = {h: t.get_secret_value() for h, t in settings.runner_tokens.items()}
             action_signals = Signals(sessions, service, clock)
             approvals = RunbookApprovals(sessions, action_jobs, active_chat, clock, locale=locale, deployments=changes)

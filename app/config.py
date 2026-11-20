@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     alert_token: SecretStr | None = None
 
     # Telemetry backends the agent tools read from. On the ops server these are the compose service names.
+    # vmalert, to show the rule behind an incident (compose sets it). Empty: the incident page shows the rule name only.
+    vmalert_url: str = ""
     victoria_logs_url: str = "http://localhost:9428"
     victoria_metrics_url: str = "http://localhost:8428"
     victoria_traces_url: str = "http://localhost:10428"

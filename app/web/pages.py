@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.service import AnalysisService
 from app.models import ActionJob, FixPr, Incident, IncidentAnalysis, IncidentEvent
+from app.rules import RuleSource
 from app.web import activity
 from app.web.templating import render
 
@@ -51,6 +52,9 @@ async def incident_detail(incident_id: int, request: Request) -> HTMLResponse:
         fixes = (
             await session.scalars(select(FixPr).where(FixPr.incident_id == incident_id).order_by(FixPr.id.desc()))
         ).all()
+    rules: RuleSource | None = getattr(request.app.state, "rules", None)
+    alertname = incident.labels.get("alertname", "")
+    rule = await rules.find(alertname) if rules is not None and alertname else None
     agent: AnalysisService | None = getattr(request.app.state, "analysis", None)
     budget = None
     if agent is not None:
@@ -60,6 +64,8 @@ async def incident_detail(incident_id: int, request: Request) -> HTMLResponse:
             log.exception("could not read the budget for the incident page")
     context = {
         "incident": incident,
+        "alertname": alertname,
+        "rule": rule,
         "events": events,
         "analyses": analyses,
         "budget": budget,

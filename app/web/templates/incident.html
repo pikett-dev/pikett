@@ -9,7 +9,8 @@
   <tr><th>{{ t('web.incident.started') }}</th><td>{{ incident.started_at | local }}</td></tr>
   {% if incident.resolved_at %}<tr><th>{{ t('web.incident.resolved') }}</th><td>{{ incident.resolved_at | local }}</td></tr>{% endif %}
   {% if incident.acked_by %}<tr><th>{{ t('web.incident.acked') }}</th><td>{{ incident.acked_by }}</td></tr>{% endif %}
-  {% if incident.generator_url %}<tr><th>{{ t('web.incident.rule') }}</th><td><a href="{{ incident.generator_url }}">{{ incident.generator_url }}</a></td></tr>{% endif %}
+  {% if alertname %}<tr><th>{{ t('web.incident.rule') }}</th><td>{% if rule %}<strong>{{ rule.name }}</strong> <span class="muted">{{ t('web.incident.rule_group', group=rule.group) }}</span>
+    <div><code class="expr">{{ rule.expression }}</code></div>{% else %}{{ alertname }}{% endif %}</td></tr>{% endif %}
 </table>
 {% if incident.known_from_incident_id %}<p class="muted">{{ t('web.incident.known_before') }}<a href="/incidents/{{ incident.known_from_incident_id }}">Incident #{{ incident.known_from_incident_id }}</a>{{ t('web.incident.known_after') }}</p>{% endif %}
 {% if budget is not none or analyses %}

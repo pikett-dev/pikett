@@ -167,6 +167,7 @@ services:
       # Bearer token of the alert webhook; the same value is in ./alert-token for vmalert. Empty: no token required.
       ALERT_TOKEN: ${ALERT_TOKEN:-}
       DATABASE_URL: postgresql+asyncpg://ops:${OPS_DB_PASSWORD}@ops-db:5432/ops
+      VMALERT_URL: http://vmalert:8880
       VICTORIA_LOGS_URL: http://victoria-logs:9428
       VICTORIA_METRICS_URL: http://victoria-metrics:8428
       VICTORIA_TRACES_URL: http://victoria-traces:10428
