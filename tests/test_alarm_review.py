@@ -156,3 +156,19 @@ async def test_one_long_run_does_not_stretch_the_suggestion_and_an_open_alarm_sa
     assert "at least 11 min" in suggestion(EN, stat)
     await service.handle_alerts([alert("OnlyOpen")])
     assert any(line.startswith("• OnlyOpen: 1x, still open") for line in await review_lines(EN, sessions, clock.now))
+
+
+async def test_a_flapping_alarm_counts_every_period_it_fired_although_it_is_one_incident(service, sessions, clock):
+    await service.handle_alerts([alert("Flap")])
+    for _ in range(3):  # ends and fires again within the window: the same incident is reopened
+        clock.advance(timedelta(minutes=2))
+        await service.handle_alerts([alert("Flap", ends=clock.now)])
+        clock.advance(timedelta(minutes=3))
+        await service.handle_alerts([alert("Flap")])
+    clock.advance(timedelta(minutes=2))
+    await service.handle_alerts([alert("Flap", ends=clock.now)])
+
+    [stat] = await alarm_stats(sessions, clock.now)
+
+    assert (stat.count, stat.median, stat.longest, stat.open) == (4, timedelta(minutes=2), timedelta(minutes=2), 0)
+    assert candidates([stat]) == [stat]  # still a false-alarm candidate in the weekly report

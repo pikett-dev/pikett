@@ -7,7 +7,6 @@ incident somebody only read is not seen here, and a silenced one counts as untou
 so the list is a hint, not a verdict.
 """
 
-import math
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
@@ -17,16 +16,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.i18n import Locale
+from app.incidents.flapping import SHORT_MEDIAN, for_minutes, runs
 from app.incidents.memory import INTERNAL_ORIGIN
 from app.incidents.service import PIPELINE_ALERT
-from app.models import ActionJob, Incident
+from app.models import ActionJob, Incident, IncidentEvent
 from app.notify.blocks import escape
 from app.timefmt import minutes
 
 WINDOW = timedelta(days=7)
 MIN_INCIDENTS = 3  # fewer than this is not a pattern
-SHORT_MEDIAN = timedelta(minutes=10)  # an alarm that ends within a few minutes on its own
-MIN_FOR_MINUTES = 5  # the smallest `for:` the report suggests
 MAX_LISTED = 10  # alarm names per report; the rest would only bury the candidates
 
 
@@ -65,20 +63,33 @@ async def alarm_stats(sessions: async_sessionmaker[AsyncSession], now: datetime)
                 )
             )
         )
+    events: dict[int, list[tuple[str, datetime]]] = defaultdict(list)
+    async with sessions() as session:
+        rows = await session.execute(
+            select(IncidentEvent.incident_id, IncidentEvent.kind, IncidentEvent.at).where(
+                IncidentEvent.incident_id.in_([i.id for i in incidents]),
+                IncidentEvent.kind.in_(("opened", "reopened", "resolved")),
+            )
+        )
+        for incident_id, kind, at in rows:
+            events[incident_id].append((kind, at))
     grouped: dict[str, list[Incident]] = defaultdict(list)
     for incident in incidents:
         grouped[_name(incident)].append(incident)
     stats = []
     for name, group in grouped.items():
-        seconds = [(i.resolved_at - i.started_at).total_seconds() for i in group if i.resolved_at is not None]
+        # A flapping alert is one incident that was reopened: every period it fired counts, as it did when each
+        # refire was an incident of its own.
+        periods = [span for i in group for span in runs(events.get(i.id, []), i.started_at, i.resolved_at)]
+        seconds = [(end - start).total_seconds() for start, end in periods if end is not None]
         stats.append(
             AlarmStat(
                 name=name,
-                count=len(group),
+                count=len(periods),
                 median=timedelta(seconds=statistics.median(seconds) if seconds else 0),
                 longest=timedelta(seconds=max(seconds, default=0)),
                 touched=sum(i.acked_by is not None or i.id in acted for i in group),
-                open=sum(i.resolved_at is None for i in group),
+                open=sum(end is None for _, end in periods),
             )
         )
     return sorted(stats, key=lambda stat: (-stat.count, stat.name))
@@ -90,9 +101,7 @@ def candidates(stats: list[AlarmStat]) -> list[AlarmStat]:
 
 def suggestion(locale: Locale, stat: AlarmStat) -> str:
     """What to change in the rule: wait longer than the longest blip, so these no longer page."""
-    blip = min(stat.longest, SHORT_MEDIAN)  # one long run among short blips must not stretch the advice
-    wait = max(MIN_FOR_MINUTES, math.ceil(blip.total_seconds() / 60) + 1)
-    return locale.t("review.suggestion", n=wait)
+    return locale.t("review.suggestion", n=for_minutes(stat.longest))
 
 
 def _median(locale: Locale, stat: AlarmStat) -> str:

@@ -87,10 +87,10 @@ async def test_resolved_alert_without_open_incident_is_ignored(service, sessions
     assert chat.updates == []
 
 
-async def test_the_same_alert_after_resolution_opens_a_new_incident(service, sessions, clock):
+async def test_the_same_alert_long_after_resolution_opens_a_new_incident(service, sessions, clock):
     await service.handle_alerts([firing()])
     await service.handle_alerts([resolved(clock)])
-    clock.advance(timedelta(minutes=5))
+    clock.advance(timedelta(minutes=31))  # later than the window in which a refire reopens the old incident
     await service.handle_alerts([firing()])
 
     assert [i.status for i in await incidents(sessions)] == ["resolved", "open"]

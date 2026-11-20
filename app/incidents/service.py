@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import last_run, mark_run
 from app.i18n import Locale
-from app.incidents import decide, grouping
+from app.incidents import decide, flapping, grouping
 from app.incidents.memory import INTERNAL_ORIGIN, memory_key
 from app.incidents.schemas import AlertIn
 from app.models import Incident, IncidentAlert, IncidentEvent
@@ -35,6 +35,8 @@ EVENT_KINDS = (
     "resolved",
     "alert_added",
     "alert_resolved",
+    "reopened",
+    "flap_suggested",
 )
 DEFAULT_SEVERITY = "P2"
 
@@ -147,6 +149,9 @@ class IncidentService:
 
         severity = alert.labels.get("severity", DEFAULT_SEVERITY)
         severity = severity if severity in SEVERITIES else DEFAULT_SEVERITY
+        reopened = await self._reopen(session, alert, fp, severity, now)
+        if reopened is not None:  # the same alert again shortly after it ended: the same incident, the same thread
+            return reopened, True
         if host is not None:
             placement = await self._place(session, name, host, now)
             if placement is not None:
@@ -188,6 +193,41 @@ class IncidentService:
             started_at=alert.startsAt or now,
             last_seen_at=now,
         )
+
+    async def _reopen(
+        self, session: AsyncSession, alert: AlertIn, fp: str, severity: str, now: datetime
+    ) -> Incident | None:
+        """The resolved incident of this alert when it ended less than REOPEN_WINDOW ago, open again."""
+        row = await session.scalar(
+            select(IncidentAlert)
+            .join(Incident, Incident.id == IncidentAlert.incident_id)
+            .where(
+                IncidentAlert.fingerprint == fp,
+                IncidentAlert.status == "resolved",
+                Incident.status == "resolved",
+                IncidentAlert.resolved_at >= now - flapping.REOPEN_WINDOW,
+            )
+            .order_by(IncidentAlert.resolved_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+        incident = await session.get(Incident, row.incident_id) if row is not None else None
+        if row is None or incident is None:
+            return None
+        # The lead of this incident may have opened an incident of its own meanwhile (one open incident per lead).
+        clash = await session.scalar(
+            select(Incident.id).where(Incident.fingerprint == incident.fingerprint, Incident.status == "open")
+        )
+        if clash is not None:
+            return None
+        row.status, row.resolved_at, row.last_seen_at, row.annotations = "open", None, now, alert.annotations
+        row.severity = severity
+        incident.status, incident.resolved_at, incident.resolution_posted_at = "open", None, None
+        incident.last_seen_at, incident.severity = now, severity
+        if row.fingerprint == incident.fingerprint:
+            incident.annotations = alert.annotations
+        self._event(session, incident, now, "reopened", row.alertname)
+        return incident
 
     async def _place(self, session: AsyncSession, name: str, host: str, now: datetime) -> grouping.Placement | None:
         found = (
@@ -290,6 +330,7 @@ class IncidentService:
                 view = self._view(incident, now, await self._related(session, incident))
                 await self._post(session, incident, view, now)
                 await self._page(session, incident, view, now)
+                await self._suggest_longer_for(session, incident)
                 await self._announce_resolution(session, incident, view, now)
 
     async def _post(self, session: AsyncSession, incident: Incident, view: IncidentView, now: datetime) -> None:
@@ -327,6 +368,36 @@ class IncidentService:
         # paged_at is the time of the latest page; the timeline keeps every one.
         incident.paged_at = now
         self._event(session, incident, now, "repaged" if repeat else "paged", person.name)
+        await session.commit()
+
+    async def _suggest_longer_for(self, session: AsyncSession, incident: Incident) -> None:
+        """From the third refire on, say once in the thread that the rule needs a longer `for:`. A recorded step: a
+        failed post is retried by the tick."""
+        if incident.status != "open" or incident.slack_channel is None or incident.slack_ts is None:
+            return
+        rows = (
+            await session.execute(
+                select(IncidentEvent.kind, IncidentEvent.at).where(
+                    IncidentEvent.incident_id == incident.id,
+                    IncidentEvent.kind.in_(("opened", "reopened", "resolved", "flap_suggested")),
+                )
+            )
+        ).all()
+        kinds = [kind for kind, _ in rows]
+        refires = kinds.count("reopened")
+        if refires < flapping.SUGGEST_AFTER or "flap_suggested" in kinds:
+            return
+        spans = flapping.runs([(k, at) for k, at in rows if k != "flap_suggested"], incident.started_at, None)
+        longest = max((end - start for start, end in spans if end is not None), default=timedelta(0))
+        text = self._locale.t("incident.flapping", times=refires + 1, n=flapping.for_minutes(longest))
+        try:
+            await self._chat.reply(incident.slack_channel, incident.slack_ts, text)
+        except Exception:
+            log.exception(
+                "posting the flapping suggestion of incident %s failed, retrying on the next tick", incident.id
+            )
+            return
+        self._event(session, incident, self._clock(), "flap_suggested")
         await session.commit()
 
     async def _announce_resolution(
