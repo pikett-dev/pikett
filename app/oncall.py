@@ -29,6 +29,10 @@ class OnCallSource(Protocol):
         """Whether P2 incidents are held back at this moment (the quiet hours, in the local time zone)."""
         ...
 
+    def everyone(self, now: datetime) -> list[Person]:
+        """The first line and everybody in the rotation, each once."""
+        ...
+
 
 def in_quiet_hours(now: datetime, quiet: tuple[time, time] | None, locale: Locale) -> bool:
     """Whether the local wall-clock time of `now` is inside `quiet` (from, until). A range may cross midnight
@@ -101,6 +105,10 @@ class OnCall:
 
     def is_quiet(self, now: datetime) -> bool:
         return in_quiet_hours(now, self._quiet, self._locale)
+
+    def everyone(self, now: datetime) -> list[Person]:
+        found = [first] if (first := self.primary(now)) is not None else []
+        return found + [p for p in self._people if p not in found]
 
     def names(self) -> dict[str, str]:
         """Slack user id to name of everybody this knows, also of people who left: old incidents still show them."""

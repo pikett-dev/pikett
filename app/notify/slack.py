@@ -250,5 +250,5 @@ class LogNotifier:
     async def update_message(self, channel: str, ts: str, text: str, blocks: list[dict[str, Any]]) -> None:
         log.info("[chat] message %s now: %s", ts, text)
 
-    async def page(self, person: Person, view: IncidentView, *, escalated: bool) -> None:
+    async def page(self, person: Person, view: IncidentView, *, escalated: bool, channel: str = "push") -> None:
         log.info("[pager] %s -> %s (escalated=%s)", view.title, person.name, escalated)

@@ -50,4 +50,6 @@ class ChatNotifier(Protocol):
 
 
 class Pager(Protocol):
-    async def page(self, person: Person, view: IncidentView, *, escalated: bool) -> None: ...
+    async def page(self, person: Person, view: IncidentView, *, escalated: bool, channel: str = "push") -> None:
+        """Wake a person. `channel` is "push" or "call"; an adapter that has only one channel serves it for both."""
+        ...

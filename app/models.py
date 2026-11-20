@@ -45,6 +45,7 @@ class Incident(Base):
     # Time of the latest page; the incident timeline lists every page.
     paged_at: Mapped[datetime | None] = _ts()
     escalated_at: Mapped[datetime | None] = _ts()
+    escalation_step: Mapped[int] = mapped_column(Integer, default=0)  # chain steps run (ESCALATION); 1 = the first page
     reminder_count: Mapped[int] = mapped_column(Integer, default=0)
     last_notified_at: Mapped[datetime] = _ts()
     resolution_posted_at: Mapped[datetime | None] = _ts()
@@ -93,6 +94,7 @@ class OnCallPerson(Base):
     slack_user_id: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
     ntfy_topic: Mapped[str] = mapped_column(Text)
+    phone: Mapped[str] = mapped_column(Text, default="")  # personal: never shown, logged or put in the calendar
     position: Mapped[int] = mapped_column(Integer)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 

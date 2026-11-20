@@ -18,6 +18,20 @@ class Person(BaseModel):
     name: str
     slack_user_id: str
     ntfy_topic: str
+    phone: str = ""  # for the "call" channel of the escalation chain; without one the person is paged by push
+
+
+class EscalationStep(BaseModel):
+    """One step of the escalation chain: who is paged, how, and how long after the incident started."""
+
+    after_minutes: int = Field(ge=0, le=1440)
+    to: Literal["primary", "secondary", "everyone"] = "primary"
+    channel: Literal["push", "call"] = "push"
+
+
+# The chain of every install that sets nothing: push the person on call at once, the second person after 10 minutes.
+DEFAULT_ESCALATION = [EscalationStep(after_minutes=0, to="primary"), EscalationStep(after_minutes=10, to="secondary")]
+MAX_ESCALATION_STEPS = 8
 
 
 class KnownSshKey(BaseModel):
@@ -72,6 +86,15 @@ class Settings(BaseSettings):
     # first alert is a key absorbs the listed alerts of the same host for as long as it is open, JSON like
     # {"AppHostSilent": ["ContainerGone"]}. Set {} to group by the time window only.
     alert_suppressions: dict[str, list[str]] = {"AppHostSilent": ["ContainerGone"]}
+    # The escalation chain of a P1 nobody acknowledges, JSON like
+    # [{"after_minutes": 0, "to": "primary"}, {"after_minutes": 5, "to": "primary", "channel": "call"},
+    #  {"after_minutes": 10, "to": "secondary"}, {"after_minutes": 20, "to": "everyone"}].
+    # `to` is primary, secondary or everyone; `channel` is push (ntfy) or call (the webhook below). The first step is
+    # the first page and is repeated every page_repeat_minutes; every later step runs once.
+    escalation: list[EscalationStep] = DEFAULT_ESCALATION
+    # The "call" channel: a webhook that a bridge to a phone or SMS provider listens on. Unset: no call channel.
+    call_webhook_url: str = ""
+    call_webhook_token: SecretStr | None = None
     # An unacknowledged P1 is paged again after this many minutes (0: page once, at most one day).
     page_repeat_minutes: int = Field(5, ge=0, le=1440)
 
@@ -210,6 +233,17 @@ class Settings(BaseSettings):
                 raise ValueError(f"alert_token needs at least {MIN_TOKEN_LENGTH} characters")
             if alert_token in set(tokens) | {t.get_secret_value() for t in self.host_report_tokens.values()}:
                 raise ValueError("alert_token must differ from runner_tokens and host_report_tokens")
+        steps = self.escalation
+        if not steps or len(steps) > MAX_ESCALATION_STEPS:
+            raise ValueError(f"escalation: one to {MAX_ESCALATION_STEPS} steps")
+        if steps[0].after_minutes != 0:
+            raise ValueError("escalation: the first step is the first page and has after_minutes 0")
+        if any(later.after_minutes <= earlier.after_minutes for earlier, later in zip(steps, steps[1:], strict=False)):
+            raise ValueError("escalation: every step comes later than the one before")
+        if any(step.channel == "call" for step in steps) and not self.call_webhook_url:
+            raise ValueError("escalation: a step uses the call channel, set call_webhook_url")
+        if self.call_webhook_url and not self.call_webhook_url.startswith(("http://", "https://")):
+            raise ValueError("call_webhook_url must be an http(s) URL")
         if len({self.agent_model, self.agent_deep_model, self.agent_fallback_model}) != 3:
             raise ValueError("agent_model, agent_deep_model and agent_fallback_model must differ: they are three tiers")
         return self

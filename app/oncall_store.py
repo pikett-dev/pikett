@@ -27,6 +27,7 @@ MAX_COVER = timedelta(days=60)
 _NAME = re.compile(r"[^\s<>@|`*_~]{1,40}")  # one word, nothing Slack would turn into markup or a mention
 _SLACK_ID = re.compile(r"[UW][A-Z0-9_]{2,20}")  # real ones have no underscore; test installs use U_ALICE
 _TOPIC = re.compile(r"[A-Za-z0-9_-]{8,64}")
+_PHONE = re.compile(r"\+?[0-9]{6,18}")
 
 
 class OnCallError(ValueError):
@@ -34,7 +35,7 @@ class OnCallError(ValueError):
 
 
 def _person(row: OnCallPerson) -> Person:
-    return Person(name=row.name, slack_user_id=row.slack_user_id, ntfy_topic=row.ntfy_topic)
+    return Person(name=row.name, slack_user_id=row.slack_user_id, ntfy_topic=row.ntfy_topic, phone=row.phone)
 
 
 class OnCallStore:
@@ -92,6 +93,7 @@ class OnCallStore:
                         slack_user_id=person.slack_user_id,
                         name=person.name,
                         ntfy_topic=person.ntfy_topic,
+                        phone=person.phone,
                         position=position,
                     )
                 )
@@ -102,13 +104,15 @@ class OnCallStore:
 
     # ---- writing ----------------------------------------------------------------------------------------
 
-    async def add_person(self, name: str, slack_user_id: str, ntfy_topic: str, anchor: date) -> Person:
+    async def add_person(self, name: str, slack_user_id: str, ntfy_topic: str, anchor: date, phone: str = "") -> Person:
         if not _NAME.fullmatch(name):
             raise OnCallError("a name is one word without spaces or markup characters")
         if not _SLACK_ID.fullmatch(slack_user_id):
             raise OnCallError("that is not a Slack user ID (U0123456789)")
         if not _TOPIC.fullmatch(ntfy_topic):
             raise OnCallError("an ntfy topic has 8 to 64 letters, digits, - or _")
+        if phone and not _PHONE.fullmatch(phone):
+            raise OnCallError("a phone number is digits with an optional leading + (+436641234567)")
         async with self._sessions() as session, session.begin():
             clash = await session.scalar(
                 select(OnCallPerson).where(
@@ -119,6 +123,7 @@ class OnCallStore:
                 raise OnCallError("that name or Slack user is already in the rotation")
             if clash is not None:  # somebody who left comes back, at the end of the rotation
                 clash.name, clash.slack_user_id, clash.ntfy_topic, clash.active = name, slack_user_id, ntfy_topic, True
+                clash.phone = phone
                 clash.position = await self._next_position(session)
             else:
                 session.add(
@@ -126,16 +131,30 @@ class OnCallStore:
                         slack_user_id=slack_user_id,
                         name=name,
                         ntfy_topic=ntfy_topic,
+                        phone=phone,
                         position=await self._next_position(session),
                     )
                 )
             if await session.get(OnCallConfig, 1) is None:
                 session.add(OnCallConfig(id=1, anchor=anchor))
-        return Person(name=name, slack_user_id=slack_user_id, ntfy_topic=ntfy_topic)
+        return Person(name=name, slack_user_id=slack_user_id, ntfy_topic=ntfy_topic, phone=phone)
 
     @staticmethod
     async def _next_position(session: AsyncSession) -> int:
         return int(await session.scalar(select(func.coalesce(func.max(OnCallPerson.position), -1) + 1)) or 0)
+
+    async def set_phone(self, name: str, phone: str) -> bool:
+        """Set or, with an empty string, clear the number the call channel uses. False when nobody has that name."""
+        if phone and not _PHONE.fullmatch(phone):
+            raise OnCallError("a phone number is digits with an optional leading + (+436641234567)")
+        async with self._sessions() as session, session.begin():
+            row = await session.scalar(
+                select(OnCallPerson).where(func.lower(OnCallPerson.name) == name.lower(), OnCallPerson.active.is_(True))
+            )
+            if row is None:
+                return False
+            row.phone = phone
+        return True
 
     async def remove_person(self, name: str) -> bool:
         """Take somebody out of the rotation. They stay known by name, so old incidents still show it."""
@@ -229,6 +248,9 @@ class OnCallProvider:
 
     def is_quiet(self, now: datetime) -> bool:
         return self._current.is_quiet(now)
+
+    def everyone(self, now: datetime) -> list[Person]:
+        return self._current.everyone(now)
 
 
 class OnCallNames(Mapping[str, str]):

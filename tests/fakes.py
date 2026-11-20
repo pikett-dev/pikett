@@ -80,16 +80,21 @@ class FakeChat:
 @dataclass
 class FakePager:
     pages: list[tuple[str, bool]] = field(default_factory=list)  # (person name, escalated)
+    channels: list[str] = field(default_factory=list)  # the channel of each page, in the same order
+    fail_for: set[str] = field(default_factory=set)  # names whose page fails
     fail_next: bool = False
     delay: float = 0  # seconds a page takes, to let concurrent calls interleave
 
-    async def page(self, person: Person, view: IncidentView, *, escalated: bool) -> None:
+    async def page(self, person: Person, view: IncidentView, *, escalated: bool, channel: str = "push") -> None:
         if self.fail_next:
             self.fail_next = False
             raise RuntimeError("ntfy is down")
+        if person.name in self.fail_for:
+            raise RuntimeError("ntfy is down for " + person.name)
         if self.delay:
             await asyncio.sleep(self.delay)
         self.pages.append((person.name, escalated))
+        self.channels.append(channel)
 
 
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"

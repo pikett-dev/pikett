@@ -31,8 +31,10 @@ from app.incidents.silences import SilenceService
 from app.jobs import Jobs
 from app.models import IncidentAnalysis
 from app.notify.base import ChatNotifier, Pager
+from app.notify.call import WebhookCallPager
 from app.notify.ntfy import NtfyPager
 from app.notify.oncall_command import OnCallCommands
+from app.notify.router import ChannelPager
 from app.notify.slack import ButtonActions, LogNotifier, SlackNotifier
 from app.oncall import OnCall, utcnow
 from app.oncall_store import OnCallNames, OnCallProvider, OnCallStore
@@ -112,7 +114,14 @@ def create_app(
             if chat is None and slack is None:
                 log.warning("Slack tokens are not set, messages are only logged")
             # Always ntfy: the people live in the database now, so the environment says nothing about who exists.
-            active_pager: Pager = pager or NtfyPager(settings.ntfy_url, settings.ntfy_token, client, locale)
+            call_pager = (
+                WebhookCallPager(settings.call_webhook_url, settings.call_webhook_token, client, locale)
+                if settings.call_webhook_url
+                else None
+            )
+            active_pager: Pager = pager or ChannelPager(
+                NtfyPager(settings.ntfy_url, settings.ntfy_token, client, locale), call_pager
+            )
 
             windows = SilenceService(sessions, clock)
             actions.commands.windows = windows
@@ -128,6 +137,7 @@ def create_app(
                 page_repeat=timedelta(minutes=settings.page_repeat_minutes),
                 suppressions={name: tuple(absorbed) for name, absorbed in settings.alert_suppressions.items()},
                 windows=windows,
+                escalation=settings.escalation,
             )
             actions.service = service
             analysis: AnalysisService | None = None

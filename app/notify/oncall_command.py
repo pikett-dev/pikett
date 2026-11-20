@@ -61,6 +61,8 @@ class OnCallCommands:
                 return await self._add(words[1:])
             if sub == "remove":
                 return await self._remove(words[1:])
+            if sub == "phone":
+                return await self._phone(words[1:])
             if sub == "quiet":
                 return await self._quiet(words[1:])
         except (OnCallError, SilenceError) as error:
@@ -122,12 +124,24 @@ class OnCallCommands:
         return self._locale.t(key, id=args[0])
 
     async def _add(self, args: list[str]) -> str:
-        if len(args) != 3:
-            raise OnCallError("/pikett oncall add bob @bob <ntfy-topic>")
+        if len(args) not in (3, 4):
+            raise OnCallError("/pikett oncall add bob @bob <ntfy-topic> [+436641234567]")
         mention = _MENTION.fullmatch(args[1])
-        person = await self._store.add_person(args[0], mention.group(1) if mention else args[1], args[2], self._anchor)
+        person = await self._store.add_person(
+            args[0], mention.group(1) if mention else args[1], args[2], self._anchor, args[3] if len(args) == 4 else ""
+        )
         await self._provider.refresh()
         return self._locale.t("command.oncall.added", name=person.name)
+
+    async def _phone(self, args: list[str]) -> str:
+        if len(args) not in (1, 2):
+            raise OnCallError("/pikett oncall phone bob +436641234567 (or: phone bob, to clear it)")
+        number = args[1] if len(args) == 2 else ""
+        if not await self._store.set_phone(args[0], number):
+            raise OnCallError(f"{args[0][:40]} is not in the rotation")
+        await self._provider.refresh()
+        key = "command.oncall.phone_set" if number else "command.oncall.phone_cleared"
+        return self._locale.t(key, name=args[0][:40])  # the number itself is never repeated
 
     async def _remove(self, args: list[str]) -> str:
         if len(args) != 1:

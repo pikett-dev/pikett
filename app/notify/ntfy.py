@@ -15,7 +15,7 @@ class NtfyPager:
         self._headers = {"Authorization": f"Bearer {token.get_secret_value()}"} if token else {}
         self._client = client
 
-    async def page(self, person: Person, view: IncidentView, *, escalated: bool) -> None:
+    async def page(self, person: Person, view: IncidentView, *, escalated: bool, channel: str = "push") -> None:
         prefix = self._locale.t("ntfy.escalated") if escalated else ""
         title = f"{prefix}{view.severity} {view.title}"
         response = await self._client.post(

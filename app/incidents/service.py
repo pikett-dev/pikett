@@ -3,12 +3,13 @@ import hashlib
 import json
 import logging
 import weakref
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.config import DEFAULT_ESCALATION, EscalationStep, Person
 from app.db import last_run, mark_run
 from app.i18n import Locale
 from app.incidents import decide, flapping, grouping, silences
@@ -73,11 +74,14 @@ class IncidentService:
         page_repeat: timedelta,
         suppressions: Mapping[str, tuple[str, ...]] = grouping.DEFAULT_SUPPRESSIONS,
         windows: silences.SilenceService | None = None,
+        escalation: Sequence[EscalationStep] = DEFAULT_ESCALATION,
     ) -> None:
         self._locale = locale
         self._page_repeat = page_repeat
         self._suppressions = suppressions
         self._windows = windows
+        self._chain = list(escalation)
+        self._after = [timedelta(minutes=step.after_minutes) for step in self._chain]
         self._sessions = sessions
         self._chat = chat
         self._pager = pager
@@ -252,6 +256,11 @@ class IncidentService:
         row.severity = severity
         incident.status, incident.resolved_at, incident.resolution_posted_at = "open", None, None
         incident.last_seen_at, incident.severity = now, severity
+        # The steps of the escalation chain whose time has passed are not run again in a burst: the person on call is
+        # paged again (the page repeat), and the chain goes on with the steps that are still ahead.
+        elapsed = now - incident.started_at
+        passed = sum(after <= elapsed for after in self._after)
+        incident.escalation_step = max(incident.escalation_step, passed)
         if row.fingerprint == incident.fingerprint:
             incident.annotations = alert.annotations
         self._event(session, incident, now, "reopened", row.alertname)
@@ -388,19 +397,22 @@ class IncidentService:
             now=now,
         ):
             return
-        person = self._oncall.primary(now)
-        if person is None:
+        step = self._chain[0]
+        people = self._recipients(step, now)
+        if not people:
             log.warning("P1 incident %s but nobody is on call", incident.id)
             return
         repeat = incident.paged_at is not None
-        try:
-            await self._pager.page(person, view, escalated=False)
-        except Exception:
-            log.exception("paging for incident %s failed, retrying on the next tick", incident.id)
+        reached = await self._notify(
+            people, view, escalated=False, channel=step.channel, what=f"paging for {incident.id}"
+        )
+        if not reached:
+            log.error("paging for incident %s failed, retrying on the next tick", incident.id)
             return
+        incident.escalation_step = max(incident.escalation_step, 1)
         # paged_at is the time of the latest page; the timeline keeps every one.
         incident.paged_at = now
-        self._event(session, incident, now, "repaged" if repeat else "paged", person.name)
+        self._event(session, incident, now, "repaged" if repeat else "paged", ", ".join(p.name for p in reached))
         await session.commit()
 
     async def _suggest_longer_for(self, session: AsyncSession, incident: Incident) -> None:
@@ -515,6 +527,59 @@ class IncidentService:
             await self.deliver(incident_id)
             await self._remind_or_escalate(incident_id, now)
 
+    def _recipients(self, step: EscalationStep, now: datetime) -> list[Person]:
+        if step.to == "everyone":
+            return self._oncall.everyone(now)
+        person = self._oncall.primary(now) if step.to == "primary" else self._oncall.secondary(now)
+        return [person] if person is not None else []
+
+    async def _notify(
+        self, people: list[Person], view: IncidentView, *, escalated: bool, channel: str, what: str
+    ) -> list[Person]:
+        """Page each person; the ones who were reached. A failure for one person does not stop the others."""
+        reached: list[Person] = []
+        for person in people:
+            try:
+                await self._pager.page(person, view, escalated=escalated, channel=channel)
+            except Exception:
+                log.exception("%s failed for %s", what, person.name)
+            else:
+                reached.append(person)
+        return reached
+
+    async def _escalate(
+        self, session: AsyncSession, incident: Incident, view: IncidentView, channel: str, ts: str, now: datetime
+    ) -> None:
+        """Run the next step of the chain. Nobody to page (a team of one has no second line): the step is skipped.
+        Nobody reached: the step is retried on the next tick."""
+        step = self._chain[incident.escalation_step]
+        people = self._recipients(step, now)
+        if not people:
+            incident.escalation_step += 1
+            await session.commit()
+            return
+        reached = await self._notify(
+            people, view, escalated=True, channel=step.channel, what=f"escalating incident {incident.id}"
+        )
+        if not reached:
+            return
+        incident.escalation_step += 1
+        incident.escalated_at = incident.escalated_at or now
+        names = ", ".join(person.name for person in reached)
+        self._event(session, incident, now, "escalated", f"{step.to}/{step.channel}: {names}")
+        await session.commit()
+        mentions = ", ".join(f"<@{person.slack_user_id}>" for person in reached)
+        if step.to == "everyone":
+            text = self._locale.t("incident.escalated_everyone", names=mentions)
+        elif step.channel == "call":
+            text = self._locale.t("incident.escalated_call", names=mentions)
+        else:
+            text = self._locale.t("incident.escalated", id=reached[0].slack_user_id)
+        try:
+            await self._chat.reply(channel, ts, text)
+        except Exception:
+            log.exception("telling the thread about the escalation of incident %s failed", incident.id)
+
     async def _remind_or_escalate(self, incident_id: int, now: datetime) -> None:
         async with self._lock_for(incident_id), self._sessions() as session:
             incident = await session.get(Incident, incident_id)
@@ -525,30 +590,16 @@ class IncidentService:
                 return
             view = self._view(incident, now)
 
-            if decide.escalation_due(
+            if decide.escalation_step_due(
                 severity=incident.severity,
                 started_at=incident.started_at,
                 acked_at=incident.acked_at,
-                escalated_at=incident.escalated_at,
                 silenced_until=incident.silenced_until,
+                steps_done=incident.escalation_step,
+                after=self._after,
                 now=now,
             ):
-                person = self._oncall.secondary(now)
-                if person is None:
-                    return
-                try:
-                    await self._pager.page(person, view, escalated=True)
-                    await self._chat.reply(
-                        channel,
-                        ts,
-                        self._locale.t("incident.escalated", id=person.slack_user_id),
-                    )
-                except Exception:
-                    log.exception("escalating incident %s failed", incident.id)
-                    return
-                incident.escalated_at = now
-                self._event(session, incident, now, "escalated", person.name)
-                await session.commit()
+                await self._escalate(session, incident, view, channel, ts, now)
             elif decide.reminder_due(
                 severity=incident.severity,
                 reminder_count=incident.reminder_count,

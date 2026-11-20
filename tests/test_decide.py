@@ -7,16 +7,20 @@ from app.incidents import decide
 NOW = datetime(2026, 10, 19, 12, 0, tzinfo=UTC)
 
 
+AFTER = [timedelta(0), timedelta(minutes=10)]
+
+
 def escalation(**overrides):
     args = {
         "severity": "P1",
         "started_at": NOW - timedelta(minutes=11),
         "acked_at": None,
-        "escalated_at": None,
         "silenced_until": None,
+        "steps_done": 1,
+        "after": AFTER,
         "now": NOW,
     }
-    return decide.escalation_due(**{**args, **overrides})
+    return decide.escalation_step_due(**{**args, **overrides})
 
 
 def reminder(**overrides):
@@ -33,6 +37,7 @@ def reminder(**overrides):
 def test_unacked_p1_escalates_after_ten_minutes():
     assert escalation()
     assert not escalation(started_at=NOW - timedelta(minutes=9))
+    assert escalation(started_at=NOW - timedelta(minutes=10))  # the step is due exactly after its wait
 
 
 @pytest.mark.parametrize(
@@ -40,7 +45,8 @@ def test_unacked_p1_escalates_after_ten_minutes():
     [
         {"severity": "P2"},
         {"acked_at": NOW},
-        {"escalated_at": NOW},
+        {"steps_done": 2},  # the last step of the chain has run
+        {"steps_done": 0},  # the first page has not gone out yet: that is not an escalation
         {"silenced_until": NOW + timedelta(hours=1)},
     ],
 )

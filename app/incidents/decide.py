@@ -1,8 +1,7 @@
-"""Pure decisions about reminders, escalation and silencing. No I/O, so every branch is unit-testable."""
+"""Pure decisions about paging, reminders, escalation and silencing. No I/O, so every branch is unit-testable."""
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
-
-ESCALATE_AFTER = timedelta(minutes=10)
 
 # severity -> (interval between reminders, maximum number of reminders)
 _REMINDERS = {
@@ -39,21 +38,24 @@ def page_due(
     return repeat_every > timedelta(0) and now - paged_at >= repeat_every
 
 
-def escalation_due(
+def escalation_step_due(
     *,
     severity: str,
     started_at: datetime,
     acked_at: datetime | None,
-    escalated_at: datetime | None,
     silenced_until: datetime | None,
+    steps_done: int,
+    after: Sequence[timedelta],
     now: datetime,
 ) -> bool:
-    """An unacknowledged P1 goes to the second person after ESCALATE_AFTER."""
-    if not should_page(severity) or acked_at is not None or escalated_at is not None:
+    """Whether the next step of the escalation chain is due. `after` lists every step of the chain (the first one is
+    the first page, so `steps_done` starts at 1 once it went out); step `steps_done` is due that long after the start.
+    An acknowledged, silenced or non-P1 incident does not escalate."""
+    if not should_page(severity) or acked_at is not None or is_silenced(silenced_until, now):
         return False
-    if is_silenced(silenced_until, now):
+    if steps_done < 1 or steps_done >= len(after):
         return False
-    return now - started_at >= ESCALATE_AFTER
+    return now - started_at >= after[steps_done]
 
 
 def reminder_due(
