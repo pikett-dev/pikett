@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     oncall_people: list[Person] = []
     # Monday that starts rotation week 0 (ISO date).
     oncall_anchor: str = "2026-10-19"
+    # An unacknowledged P1 is paged again after this many minutes (0: page once).
+    page_repeat_minutes: int = Field(5, ge=0)
 
     # Shared secret of the alert webhook (POST /api/v2/alerts): vmalert sends it as `Authorization: Bearer <token>`
     # (deploy/ops-server/alert-token). Unset: the webhook accepts every caller in the tailnet and the service warns.

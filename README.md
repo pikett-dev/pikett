@@ -223,6 +223,7 @@ The service reads its settings from environment variables in `app/config.py` (py
 | `SLACK_ALLOWED_USERS` | Slack user IDs allowed to press buttons |
 | `ONCALL_PEOPLE`, `ONCALL_ANCHOR` | On-call rotation (name, Slack ID, ntfy topic) and the Monday it starts |
 | `NTFY_URL`, `NTFY_TOKEN` | Pager |
+| `PAGE_REPEAT_MINUTES` | An unacknowledged P1 is paged again at least this many minutes apart until someone acknowledges or it resolves (default 5, `0` pages once) |
 | `HEALTHCHECKS_PING_URL` | Dead man's switch for the ops server itself: a `GET` every 5 minutes to any URL that answers 2xx (healthchecks.io, an Uptime Kuma push monitor). Redirects are not followed. The monitor must not run on the ops server, and its period plus grace time has to cover 5 minutes |
 | `ALERT_TOKEN` | Bearer token of the alert webhook `POST /api/v2/alerts`, at least 32 characters (`openssl rand -hex 32`), different from the runner and host-report tokens. Set it in `.env` (compose passes it to the service) and write the same value to `deploy/ops-server/alert-token`, which vmalert reads. Unset: the webhook accepts every caller in the tailnet and the service logs a warning at startup |
 | `SSH_KNOWN_KEYS` | Optional JSON list of expected SSH keys (label, fingerprint, user, networks, optional hosts). A login that matches is usual at any time; keep the networks narrow. Details in `deploy/host-agent/README.md` |

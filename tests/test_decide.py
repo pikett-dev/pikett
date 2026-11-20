@@ -66,3 +66,41 @@ def test_p3_never_reminds_and_silence_blocks_reminders():
 def test_only_p1_pages():
     assert decide.should_page("P1")
     assert not decide.should_page("P2")
+
+
+def page(**overrides):
+    args = {
+        "severity": "P1",
+        "paged_at": NOW - timedelta(minutes=5),
+        "acked_at": None,
+        "silenced_until": None,
+        "repeat_every": timedelta(minutes=5),
+        "now": NOW,
+    }
+    return decide.page_due(**{**args, **overrides})
+
+
+def test_a_p1_that_was_never_paged_is_paged_now():
+    assert page(paged_at=None)
+
+
+def test_an_unacked_p1_is_paged_again_after_the_interval():
+    assert page()
+    assert not page(paged_at=NOW - timedelta(minutes=4))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"severity": "P2"},
+        {"acked_at": NOW},
+        {"silenced_until": NOW + timedelta(hours=1)},
+        {"repeat_every": timedelta(0)},
+    ],
+)
+def test_no_repeat_page_when(overrides):
+    assert not page(**overrides)
+
+
+def test_a_zero_interval_still_pages_the_first_time():
+    assert page(paged_at=None, repeat_every=timedelta(0))

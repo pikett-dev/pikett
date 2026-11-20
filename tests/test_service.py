@@ -1,13 +1,15 @@
 import asyncio
-from datetime import timedelta
+from datetime import date, timedelta
 
+import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.incidents.schemas import AlertIn
 from app.incidents.service import IncidentService
-from app.models import Incident
-from tests.fakes import Clock
+from app.models import Incident, IncidentEvent
+from app.oncall import OnCall
+from tests.fakes import ALICE, EN, Clock
 
 
 def firing(name="DiskAlmostFull", severity="P2", **labels) -> AlertIn:
@@ -131,7 +133,8 @@ async def test_unacknowledged_p1_escalates_once_to_the_second_person(service, pa
     await tick(service, firing("AppServerSilent", "P1"))
     await tick(service, firing("AppServerSilent", "P1"))
 
-    assert pager.pages == [("Alice", False), ("Bob", True)]
+    # Alice is paged again after 5 minutes, Bob once after 10.
+    assert pager.pages == [("Alice", False), ("Alice", False), ("Bob", True)]
     assert "U_BOB" in chat.replies[0]
 
 
@@ -168,7 +171,7 @@ async def test_silence_suppresses_escalation_until_it_expires(service, pager, cl
 
     clock.advance(timedelta(minutes=31))
     await tick(service, firing("AppServerSilent", "P1"))
-    assert pager.pages == [("Alice", False), ("Bob", True)]
+    assert pager.pages == [("Alice", False), ("Alice", False), ("Bob", True)]
 
 
 async def test_p2_reminder_after_four_hours_and_then_not_again_right_away(service, chat, clock):
@@ -260,3 +263,100 @@ async def test_concurrent_deliveries_page_only_once(service, pager):
     await asyncio.gather(service.deliver(1), service.deliver(1), service.deliver(1))
 
     assert pager.pages == [("Alice", False)]
+
+
+P1 = "AppServerSilent"
+
+
+@pytest.fixture
+def solo(sessions, chat, pager, clock) -> IncidentService:
+    """A rotation of one person: there is nobody to escalate to, so the repeated page is the only wake-up."""
+    return IncidentService(
+        sessions,
+        chat,
+        pager,
+        OnCall([ALICE], date(2026, 10, 19), EN),
+        clock,
+        "http://ops.test",
+        locale=EN,
+        page_repeat=timedelta(minutes=5),
+    )
+
+
+async def test_an_unacknowledged_p1_is_paged_again_every_interval_with_one_person_in_the_rotation(solo, pager, clock):
+    await tick(solo, firing(P1, "P1"))
+    clock.advance(timedelta(minutes=4))
+    await tick(solo, firing(P1, "P1"))
+    assert len(pager.pages) == 1
+
+    clock.advance(timedelta(minutes=1))
+    await tick(solo, firing(P1, "P1"))
+    clock.advance(timedelta(minutes=5))
+    await tick(solo, firing(P1, "P1"))
+
+    assert pager.pages == [("Alice", False)] * 3
+
+
+async def test_paging_stops_when_the_p1_is_acknowledged(solo, pager, clock):
+    await tick(solo, firing(P1, "P1"))
+    assert await solo.acknowledge(1, "U_ALICE")
+    clock.advance(timedelta(minutes=20))
+    await tick(solo, firing(P1, "P1"))
+
+    assert len(pager.pages) == 1
+
+
+async def test_paging_stops_when_the_p1_resolves(solo, pager, clock):
+    await tick(solo, firing(P1, "P1"))
+    clock.advance(timedelta(minutes=6))
+    await solo.handle_alerts([resolved(clock, P1, "P1")])
+    clock.advance(timedelta(minutes=20))
+    await tick(solo)
+
+    assert len(pager.pages) == 1
+
+
+async def test_a_failed_repeat_page_is_retried_on_the_next_tick(solo, pager, clock, sessions):
+    await tick(solo, firing(P1, "P1"))
+    clock.advance(timedelta(minutes=5))
+    pager.fail_next = True
+    await tick(solo, firing(P1, "P1"))
+    assert len(pager.pages) == 1
+
+    clock.advance(timedelta(seconds=30))
+    await tick(solo, firing(P1, "P1"))
+
+    assert len(pager.pages) == 2
+    async with sessions() as session:
+        kinds = list(await session.scalars(select(IncidentEvent.kind).order_by(IncidentEvent.id)))
+    assert kinds == ["opened", "posted", "paged", "repaged"]
+
+
+async def test_a_silence_pauses_the_repeated_page(solo, pager, clock):
+    await tick(solo, firing(P1, "P1"))
+    await solo.silence(1, "U_ALICE", timedelta(hours=1))
+    clock.advance(timedelta(minutes=30))
+    await tick(solo, firing(P1, "P1"))
+    assert len(pager.pages) == 1
+
+    clock.advance(timedelta(minutes=31))
+    await tick(solo, firing(P1, "P1"))
+    assert len(pager.pages) == 2
+
+
+async def test_a_zero_interval_pages_only_once(sessions, chat, pager, clock):
+    service = IncidentService(
+        sessions,
+        chat,
+        pager,
+        OnCall([ALICE], date(2026, 10, 19), EN),
+        clock,
+        "http://ops.test",
+        locale=EN,
+        page_repeat=timedelta(0),
+    )
+    await tick(service, firing(P1, "P1"))
+    clock.advance(timedelta(hours=1))
+    await tick(service, firing(P1, "P1"))
+
+    assert len(pager.pages) == 1

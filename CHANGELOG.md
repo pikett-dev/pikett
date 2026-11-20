@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+No schema changes. New optional setting `PAGE_REPEAT_MINUTES` (default 5).
+
+- **Change: an unacknowledged P1 is paged again.** A P1 used to send exactly one push; with a one-person rotation that was the only wake-up call. After an upgrade the person on call gets a push at least every `PAGE_REPEAT_MINUTES` (default 5) until someone acknowledges or the incident resolves; a silence pauses it, `PAGE_REPEAT_MINUTES=0` restores the single page. `paged_at` now holds the latest page. Every page is an entry in the incident timeline (`paged`, then `repaged`).
+
 ## 0.6.5 - 2026-11-18
 
 No settings or schema changes. Deploy the release; nothing else is required. The page header shows `v0.6.5` once it runs.

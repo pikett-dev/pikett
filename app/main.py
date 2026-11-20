@@ -2,7 +2,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 from fastapi import FastAPI
@@ -111,6 +111,7 @@ def create_app(
                 clock,
                 settings.base_url,
                 locale=locale,
+                page_repeat=timedelta(minutes=settings.page_repeat_minutes),
             )
             actions.service = service
             analysis: AnalysisService | None = None

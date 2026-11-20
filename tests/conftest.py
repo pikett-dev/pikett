@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Iterator
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -75,7 +75,14 @@ def service(
     sessions: async_sessionmaker[AsyncSession], chat: FakeChat, pager: FakePager, clock: Clock
 ) -> IncidentService:
     return IncidentService(
-        sessions, chat, pager, OnCall([ALICE, BOB], date(2026, 10, 19), EN), clock, "http://ops.test", locale=EN
+        sessions,
+        chat,
+        pager,
+        OnCall([ALICE, BOB], date(2026, 10, 19), EN),
+        clock,
+        "http://ops.test",
+        locale=EN,
+        page_repeat=timedelta(minutes=5),
     )
 
 

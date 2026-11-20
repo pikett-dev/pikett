@@ -54,8 +54,10 @@ class IncidentService:
         base_url: str,
         *,
         locale: Locale,
+        page_repeat: timedelta,
     ) -> None:
         self._locale = locale
+        self._page_repeat = page_repeat
         self._sessions = sessions
         self._chat = chat
         self._pager = pager
@@ -176,24 +178,28 @@ class IncidentService:
         await session.commit()
 
     async def _page(self, session: AsyncSession, incident: Incident, view: IncidentView, now: datetime) -> None:
-        if (
-            incident.status != "open"
-            or incident.paged_at is not None
-            or not decide.should_page(incident.severity)
-            or decide.is_silenced(incident.silenced_until, now)
+        if incident.status != "open" or not decide.page_due(
+            severity=incident.severity,
+            paged_at=incident.paged_at,
+            acked_at=incident.acked_at,
+            silenced_until=incident.silenced_until,
+            repeat_every=self._page_repeat,
+            now=now,
         ):
             return
         person = self._oncall.primary(now)
         if person is None:
             log.warning("P1 incident %s but nobody is on call", incident.id)
             return
+        repeat = incident.paged_at is not None
         try:
             await self._pager.page(person, view, escalated=False)
         except Exception:
             log.exception("paging for incident %s failed, retrying on the next tick", incident.id)
             return
+        # paged_at is the time of the latest page; the timeline keeps every one.
         incident.paged_at = now
-        self._event(session, incident, now, "paged", person.name)
+        self._event(session, incident, now, "repaged" if repeat else "paged", person.name)
         await session.commit()
 
     async def _announce_resolution(

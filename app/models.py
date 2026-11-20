@@ -42,6 +42,7 @@ class Incident(Base):
     silenced_until: Mapped[datetime | None] = _ts()
     slack_channel: Mapped[str | None] = mapped_column(Text)
     slack_ts: Mapped[str | None] = mapped_column(Text)
+    # Time of the latest page; the incident timeline lists every page.
     paged_at: Mapped[datetime | None] = _ts()
     escalated_at: Mapped[datetime | None] = _ts()
     reminder_count: Mapped[int] = mapped_column(Integer, default=0)

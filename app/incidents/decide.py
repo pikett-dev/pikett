@@ -19,6 +19,26 @@ def should_page(severity: str) -> bool:
     return severity == "P1"
 
 
+def page_due(
+    *,
+    severity: str,
+    paged_at: datetime | None,
+    acked_at: datetime | None,
+    silenced_until: datetime | None,
+    repeat_every: timedelta,
+    now: datetime,
+) -> bool:
+    """A P1 is paged at once and again every `repeat_every` until someone acknowledges it.
+
+    `repeat_every` of zero or less pages only once. Resolving is checked by the caller (only open incidents).
+    """
+    if not should_page(severity) or acked_at is not None or is_silenced(silenced_until, now):
+        return False
+    if paged_at is None:
+        return True
+    return repeat_every > timedelta(0) and now - paged_at >= repeat_every
+
+
 def escalation_due(
     *,
     severity: str,

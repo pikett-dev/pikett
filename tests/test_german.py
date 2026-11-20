@@ -26,7 +26,14 @@ from tests.security_helpers import open_incidents
 @pytest.fixture
 def german(sessions, chat, pager, clock) -> IncidentService:
     return IncidentService(
-        sessions, chat, pager, OnCall([ALICE, BOB], date(2026, 10, 19), DE), clock, "http://ops.test", locale=DE
+        sessions,
+        chat,
+        pager,
+        OnCall([ALICE, BOB], date(2026, 10, 19), DE),
+        clock,
+        "http://ops.test",
+        locale=DE,
+        page_repeat=timedelta(minutes=5),
     )
 
 
