@@ -1,6 +1,7 @@
 import logging
+from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -10,6 +11,7 @@ from app.models import ActionJob, FixPr, Incident, IncidentAnalysis, IncidentEve
 from app.rules import RuleSource
 from app.web import activity
 from app.web.activity import people_names
+from app.web.incident_list import STATES, load_page
 from app.web.templating import render
 
 log = logging.getLogger(__name__)
@@ -27,11 +29,13 @@ router.include_router(activity.router)
 
 
 @router.get("/incidents", response_class=HTMLResponse)
-async def incident_list(request: Request) -> HTMLResponse:
+async def incident_list(request: Request, state: str = "all", page: int = Query(1, ge=1, le=10_000)) -> HTMLResponse:
     sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
+    state = state if state in STATES else "all"
     async with sessions() as session:
-        incidents = (await session.scalars(select(Incident).order_by(Incident.started_at.desc()).limit(50))).all()
-    return render(request, "incidents.html", {"incidents": incidents})
+        rows, has_older = await load_page(session, state, page, datetime.now(UTC))
+    context = {"rows": rows, "state": state, "page": page, "has_older": has_older, "people": people_names(request)}
+    return render(request, "incidents.html", context)
 
 
 @router.get("/incidents/{incident_id}", response_class=HTMLResponse)

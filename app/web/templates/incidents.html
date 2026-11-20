@@ -3,19 +3,31 @@
 {% block title %}{{ t('web.incidents.title') }} · {{ BRAND }}{% endblock %}
 {% block content %}
 <h1>{{ t('web.incidents.title') }}</h1>
-{% if not incidents %}<p class="muted">{{ t('web.incidents.none') }}</p>{% else %}
+<p class="filters">
+  {% for key in ('all', 'open') %}<a href="/incidents{{ '?state=open' if key == 'open' }}"{% if state == key %} aria-current="true" class="on"{% endif %}>{{ t('web.incidents.filter_' ~ key) }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
+</p>
+{% if not rows %}<p class="muted">{{ t('web.incidents.none_open' if state == 'open' else 'web.incidents.none') }}</p>{% else %}
 <table>
-  <thead><tr><th>{{ t('web.incidents.level') }}</th><th>{{ t('web.incidents.alert') }}</th><th>{{ t('web.incidents.started') }}</th><th>{{ t('web.incidents.status') }}</th></tr></thead>
+  <thead><tr><th>{{ t('web.incidents.level') }}</th><th>{{ t('web.incidents.alert') }}</th><th>{{ t('web.incidents.started') }}</th><th>{{ t('web.incidents.duration') }}</th><th>{{ t('web.incidents.status') }}</th></tr></thead>
   <tbody>
-  {% for i in incidents %}
+  {% for r in rows %}{% set i = r.incident %}
     <tr>
       <td class="{{ i.severity }}">{{ i.severity }}</td>
-      <td><a href="/incidents/{{ i.id }}">{{ i.title }}</a></td>
+      <td><a href="/incidents/{{ i.id }}">{{ i.title }}</a>{% if r.host or r.service %}<div class="muted">{{ [r.host, r.service] | select | join(' · ') }}</div>{% endif %}</td>
       <td>{{ i.started_at | local }}</td>
-      <td class="{{ 'resolved' if i.status == 'resolved' else i.severity }}">{{ t('slack.state.resolved' if i.status == 'resolved' else 'slack.state.open') }}</td>
+      <td>{{ r.duration | duration }}{% if i.status == 'open' %} <span class="muted">{{ t('web.incidents.ongoing') }}</span>{% endif %}</td>
+      <td class="{{ 'resolved' if i.status == 'resolved' else i.severity }}">{{ t('slack.state.resolved' if i.status == 'resolved' else 'slack.state.open') }}
+        {% if i.status == 'open' %}<div class="muted">{{ t('web.incidents.acked_by', who=people.get(r.acked_by, r.acked_by)) if r.acked_by else t('web.incidents.unacked') }}</div>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
+{% endif %}
+{% if page > 1 or has_older %}
+<p class="paging">
+  {% if page > 1 %}<a rel="prev" href="/incidents?{{ 'state=open&' if state == 'open' }}page={{ page - 1 }}">{{ t('web.incidents.newer') }}</a>{% endif %}
+  <span class="muted">{{ t('web.incidents.page', n=page) }}</span>
+  {% if has_older %}<a rel="next" href="/incidents?{{ 'state=open&' if state == 'open' }}page={{ page + 1 }}">{{ t('web.incidents.older') }}</a>{% endif %}
+</p>
 {% endif %}
 {% endblock %}
