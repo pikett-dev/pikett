@@ -6,7 +6,7 @@ import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import DEFAULT_ESCALATION, EscalationStep, Person
@@ -15,6 +15,7 @@ from app.i18n import Locale
 from app.incidents import decide, flapping, grouping, silences
 from app.incidents.memory import INTERNAL_ORIGIN, memory_key
 from app.incidents.schemas import AlertIn
+from app.inputs import INPUT_LABEL
 from app.models import Incident, IncidentAlert, IncidentEvent, Silence
 from app.notify.base import ChatNotifier, IncidentView, Pager
 from app.oncall import OnCallSource
@@ -48,6 +49,9 @@ WATCHDOG_SILENT_AFTER = timedelta(minutes=5)
 # vmalert resends firing alerts on every evaluation. An open incident that was not renewed for this long has
 # stopped firing without a "resolved" (rule edited or removed, vmalert restarted).
 STALE_AFTER = timedelta(minutes=10)
+# An alert from a webhook source (label `input`) fires once and is not renewed: it ends with its own "fixed" event, or
+# when this long passes without news.
+INPUT_TTL = timedelta(hours=24)
 
 
 def fingerprint(labels: dict[str, str]) -> str:
@@ -92,6 +96,10 @@ class IncidentService:
         # Requests and the scheduler both deliver; without a lock per incident they page it twice. A lock is
         # dropped as soon as nobody holds or awaits it.
         self._locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    def now(self) -> datetime:
+        """The time of this service (a clock that tests can set)."""
+        return self._clock()
 
     # ---- alerts in -------------------------------------------------------------------------
 
@@ -491,7 +499,12 @@ class IncidentService:
                     .join(Incident, Incident.id == IncidentAlert.incident_id)
                     .where(
                         IncidentAlert.status == "open",
-                        IncidentAlert.last_seen_at < now - STALE_AFTER,
+                        # vmalert renews every minute; a webhook source speaks once, so it gets a day
+                        or_(
+                            (~IncidentAlert.labels.has_key(INPUT_LABEL))
+                            & (IncidentAlert.last_seen_at < now - STALE_AFTER),
+                            IncidentAlert.labels.has_key(INPUT_LABEL) & (IncidentAlert.last_seen_at < now - INPUT_TTL),
+                        ),
                         Incident.status == "open",
                         Incident.title != PIPELINE_ALERT,
                         ~Incident.labels.contains(INTERNAL_ORIGIN),
@@ -501,7 +514,8 @@ class IncidentService:
                 )
             ).all()
             for row, incident in stale:
-                done, _ = await self._resolve_alert(session, incident, row, now, "no longer reported by vmalert")
+                why = "no news for a day" if INPUT_LABEL in row.labels else "no longer reported by vmalert"
+                done, _ = await self._resolve_alert(session, incident, row, now, why)
                 if done is not None and done.status == "resolved":
                     closed.append(done.id)
         for incident_id in closed:

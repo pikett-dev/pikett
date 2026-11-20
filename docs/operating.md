@@ -25,6 +25,20 @@ What to know:
 - **Upgrade:** the CHANGELOG names a new variable or file; add it before you deploy (step 3 below).
 
 
+### More inputs: error trackers, CI and Coolify deploys
+
+vmalert is not the only thing that can open an incident. Each source below is off until you set its secret, and an incident from it goes through the same grouping, paging, windows and analysis as any other. Their alerts carry the label `input=<source>`: a webhook speaks once instead of being renewed every minute, so the incident ends with the source's own "fixed" event, or after a day without news. The endpoint is `POST /api/v2/inputs/<source>`, reachable the same way as `/api/v2/alerts` (inside the tailnet).
+
+| Source | Setting | In the other system | Opens | Closes |
+| --- | --- | --- | --- | --- |
+| Sentry | `INPUT_SENTRY_SECRET` | An internal integration with the webhook URL, the `issue` resource and the integration's client secret as the setting. Pikett checks `Sentry-Hook-Signature` | `created` and `unresolved` issues: `SentryIssue`, P2 for fatal and error, P3 for lower levels | `resolved` and `archived` |
+| GlitchTip | `INPUT_GLITCHTIP_TOKEN` | A webhook alert recipient with the URL `https://<ops-server>:8030/api/v2/inputs/glitchtip?token=<token>`. GlitchTip sends no signature, so the token is in the URL | `GlitchTipIssue`, P2, one per issue link | after a day (GlitchTip never says that an issue is fixed) |
+| GitHub | `INPUT_GITHUB_SECRET`, `INPUT_CI_BRANCHES` | A webhook with the secret and the event `workflow_run`. Pikett checks `X-Hub-Signature-256` | a failed, timed-out or not started run on a configured branch: `CiRunFailed`, P2, per repository and workflow | a successful run of the same workflow and branch |
+| Bitbucket | `INPUT_BITBUCKET_SECRET` | A webhook with the secret and the event "Build status updated". Pikett checks `X-Hub-Signature` | a `FAILED` status: `CiRunFailed`, P2, per repository and status name | a `SUCCESSFUL` status of the same name (Bitbucket names no branch, so every branch counts) |
+| Coolify | `COOLIFY_DEPLOY_ALERTS=true` | nothing: Pikett reads the deployments from the Coolify API | the latest production deployment of an application failed in the last day: `CoolifyDeployFailed`, P2 | the next deployment that finished |
+
+A request with a wrong or missing signature or token is answered with 401 and opens nothing; a source whose secret is not set answers 404. Test a source with a sample payload from its documentation and the signature your tool computes (`openssl dgst -sha256 -hmac <secret> < body.json`).
+
 ### SLOs instead of fixed thresholds
 
 `HighErrorRate` (5 % errors) and `SlowRoute` (p95 over 1 s) stay as the defaults. For a service whose users deserve a number, write a service level objective and let Pikett generate the burn-rate alerts. Copy `deploy/vmalert/slo.example.yml` to `deploy/vmalert/slo.yml`:

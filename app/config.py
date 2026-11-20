@@ -12,6 +12,7 @@ from app.agent.pricing import PRICED_MODELS
 from app.i18n import Locale
 
 MIN_TOKEN_LENGTH = 32  # openssl rand -hex 32 gives 64
+MIN_INPUT_SECRET = 16  # the secret of a webhook source; openssl rand -hex 16 gives 32
 
 
 class Person(BaseModel):
@@ -97,6 +98,18 @@ class Settings(BaseSettings):
     call_webhook_token: SecretStr | None = None
     # An unacknowledged P1 is paged again after this many minutes (0: page once, at most one day).
     page_repeat_minutes: int = Field(5, ge=0, le=1440)
+
+    # More ways to open an incident (app/inputs). A source is off until its secret is set: its webhook is
+    # POST /api/v2/inputs/<source>. Sentry (the client secret of an internal integration) and GitHub and Bitbucket
+    # (the webhook secret) sign the body; GlitchTip has no signature, so its token goes into the URL (?token=...).
+    input_sentry_secret: SecretStr | None = None
+    input_glitchtip_token: SecretStr | None = None
+    input_github_secret: SecretStr | None = None
+    input_bitbucket_secret: SecretStr | None = None
+    # GitHub only: failed runs on these branches count (empty: every branch). Bitbucket does not name a branch.
+    input_ci_branches: list[str] = ["main", "master"]
+    # Open an alert when the latest production deployment of a Coolify application failed (needs COOLIFY_URL).
+    coolify_deploy_alerts: bool = False
 
     # Shared secret of the alert webhook (POST /api/v2/alerts): vmalert sends it as `Authorization: Bearer <token>`
     # (deploy/ops-server/alert-token). Unset: the webhook accepts every caller in the tailnet and the service warns.
@@ -235,6 +248,12 @@ class Settings(BaseSettings):
                 raise ValueError(f"alert_token needs at least {MIN_TOKEN_LENGTH} characters")
             if alert_token in set(tokens) | {t.get_secret_value() for t in self.host_report_tokens.values()}:
                 raise ValueError("alert_token must differ from runner_tokens and host_report_tokens")
+        for name in ("sentry_secret", "glitchtip_token", "github_secret", "bitbucket_secret"):
+            secret = getattr(self, f"input_{name}")
+            if secret is not None and len(secret.get_secret_value()) < MIN_INPUT_SECRET:
+                raise ValueError(f"input_{name} needs at least {MIN_INPUT_SECRET} characters")
+        if self.coolify_deploy_alerts and not (self.coolify_url and self.coolify_token):
+            raise ValueError("coolify_deploy_alerts needs coolify_url and coolify_token")
         steps = self.escalation
         if not steps or len(steps) > MAX_ESCALATION_STEPS:
             raise ValueError(f"escalation: one to {MAX_ESCALATION_STEPS} steps")

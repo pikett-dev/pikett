@@ -23,6 +23,7 @@ from app.agent.tools import build_registry
 from app.agent.victoria import build_sources
 from app.agent.wiring import build_agent_llm
 from app.api import alerts, host_reports
+from app.api import inputs as inputs_api
 from app.api import runner as runner_api
 from app.api.limits import BodyLimit
 from app.config import Settings, get_settings
@@ -30,6 +31,8 @@ from app.db import create_engine, create_session_factory, migrate
 from app.incidents.rulefix import RuleFiles
 from app.incidents.service import IncidentService
 from app.incidents.silences import SilenceService
+from app.inputs.coolify import CoolifyDeployAlerts
+from app.inputs.setup import build_inputs
 from app.jobs import Jobs
 from app.models import IncidentAnalysis
 from app.notify.base import ChatNotifier, Pager
@@ -200,6 +203,7 @@ def create_app(
             )
             app.state.action_jobs = action_jobs
             app.state.windows = windows
+            app.state.inputs = build_inputs(settings)
             app.state.people = OnCallNames(oncall)
             app.state.oncall = oncall
             app.state.rules = VmalertRules(client, settings.vmalert_url) if settings.vmalert_url else None
@@ -243,6 +247,11 @@ def create_app(
                 fix_prs,
                 oncall,
                 *((DeployWindows(changes, windows, locale),) if changes is not None else ()),
+                *(
+                    (CoolifyDeployAlerts(changes, service, sessions, clock),)
+                    if changes is not None and settings.coolify_deploy_alerts
+                    else ()
+                ),
             )
             jobs = Jobs(
                 service,
@@ -288,6 +297,7 @@ def create_app(
         return {"status": "ok", "version": settings.service_version}
 
     app.include_router(alerts.router)
+    app.include_router(inputs_api.router)
     app.include_router(host_reports.router)
     app.include_router(runner_api.router)
     app.include_router(pages.router)

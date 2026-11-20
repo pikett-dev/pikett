@@ -20,8 +20,12 @@ RUNNER_LIMIT = 256 * 1024
 # Every other path below /api/ (a route added later) is bounded as well.
 API_DEFAULT_LIMIT = 1024 * 1024
 
+# Webhooks of Sentry, GlitchTip, GitHub and Bitbucket carry one issue or run each.
+INPUTS_LIMIT = 256 * 1024
+
 DEFAULT_LIMITS: Mapping[str, int] = {
     "/api/v2/alerts": ALERTS_LIMIT,
+    "/api/v2/inputs/": INPUTS_LIMIT,
     "/api/v1/host-reports": HOST_REPORTS_LIMIT,
     "/api/v1/runner/": RUNNER_LIMIT,
     "/api/": API_DEFAULT_LIMIT,  # last: the first matching entry wins
