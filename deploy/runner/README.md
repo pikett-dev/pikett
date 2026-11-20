@@ -21,7 +21,7 @@ The runner executes, on one server, the runbook actions that the ops service has
 | Runbook | What it does | Runs as |
 |---|---|---|
 | `container_restart` | Coolify API `POST /api/v1/applications/<uuid>/restart` (localhost) | runner, with the Coolify token from its env file |
-| `redeploy_previous` | `GET /api/v1/deployments/applications/<uuid>` (the last two finished commits, previews excluded), then `POST /api/v1/applications/<uuid>/rollback` with the previous commit | as above |
+| `redeploy_previous` | `GET /api/v1/deployments/applications/<uuid>` (the last two finished commits, previews excluded), then `POST /api/v1/applications/<uuid>/rollback` with the previous commit, only when both commits equal the ones that were approved | as above |
 | `image_prune` | `systemctl start --wait ops-runbook-image-prune.service` (`docker image prune --all --force --filter until=168h`) | root, own unit |
 | `apt_security` | `systemctl start --wait ops-runbook-apt-security.service` (`unattended-upgrade`) | root, own unit |
 | `reboot_scheduled` | `systemctl start --no-block ops-runbook-reboot.service` (the unit calls `systemctl --no-block reboot`); the runner remembers the boot ID and reports the result after the reboot | root, own unit |

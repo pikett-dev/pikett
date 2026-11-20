@@ -33,8 +33,8 @@
         "de": "Vorigen Commit erneut ausrollen"
       },
       "description": {
-        "en": "Deploys the commit of the last successful deployment before the current one, through Coolify.",
-        "de": "Rollt den Commit der letzten erfolgreichen Auslieferung vor der aktuellen über Coolify aus."
+        "en": "Deploys the commit of the last successful deployment before the current one, through Coolify. The target commit is fixed when the job is proposed; the runner refuses if it has changed since.",
+        "de": "Rollt den Commit der letzten erfolgreichen Auslieferung vor der aktuellen über Coolify aus. Der Ziel-Commit steht beim Vorschlag fest; hat er sich seitdem geändert, verweigert der Runner."
       },
       "risk": "high",
       "hosts": [
@@ -46,6 +46,16 @@
           "type": "string",
           "pattern": "[a-z0-9]{16,40}",
           "description": "Coolify application UUID"
+        },
+        "current": {
+          "type": "string",
+          "pattern": "[0-9a-f]{7,64}",
+          "description": "Commit that is deployed when the job is proposed"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "[0-9a-f]{7,64}",
+          "description": "Commit to go back to, as shown to the person who approves"
         }
       },
       "rollback": {

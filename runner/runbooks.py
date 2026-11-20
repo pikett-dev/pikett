@@ -200,6 +200,14 @@ class Runbooks:
             if found is None:
                 return Outcome(False, "there is no earlier finished deployment to go back to")
             current, previous = found
+            approved_current, approved_target = str(job.params["current"]), str(job.params["commit"])
+            if (current, previous) != (approved_current, approved_target):
+                # Someone deployed in between: what the approval showed is no longer what a rollback would do.
+                return Outcome(
+                    False,
+                    f"refused: {current[:12]} is deployed and the previous commit is {previous[:12]}, "
+                    f"but {approved_current[:12]} to {approved_target[:12]} was approved",
+                )
             message = coolify.rollback(application, previous)
         except CoolifyError as error:
             return Outcome(False, str(error))

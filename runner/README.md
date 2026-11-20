@@ -19,7 +19,7 @@ A parameter that is not in the schema, is missing or does not fit is rejected. A
 | Runbook | Effect | Risk | Servers |
 |---|---|---|---|
 | `container_restart` | restart an application through the Coolify API | medium | any server whose `RUNNER_APPLICATIONS` list has the application |
-| `redeploy_previous` | deploy the commit of the last successful deployment before the current one, through Coolify | high | any server whose `RUNNER_APPLICATIONS` list has the application |
+| `redeploy_previous` | deploy the commit of the last successful deployment before the current one, through Coolify. The ops service fixes the current and target commit when it proposes the job (parameters `current` and `commit`, shown in the approval); the runner looks them up again and refuses if they changed | high | any server whose `RUNNER_APPLICATIONS` list has the application |
 | `image_prune` | `docker image prune --all --force --filter until=168h` | low | all |
 | `apt_security` | `unattended-upgrade` now (security archives only, per the patch configuration) | medium | all |
 | `reboot_scheduled` | reboot; the ops service creates it only from an approval in Slack (`reboot_request`) | high | all |

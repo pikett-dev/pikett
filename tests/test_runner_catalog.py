@@ -15,8 +15,9 @@ HOST = "app-1"
 APP = "abcdefghijklmnop12345678"
 T = {"en": "t"}  # a valid display text
 # The digest of the checked-in catalog. Jobs that are already signed carry it, so it must not change when only
-# display text changes (see test_the_checked_in_catalog_keeps_its_digest).
-CATALOG_DIGEST = "76932117d77a8b15fa6ebd6c9c3c6fa1d9bd02ad2ddfbe93367e6f9480972b87"
+# display text changes (see test_the_checked_in_catalog_keeps_its_digest). It changed once on purpose: redeploy_previous
+# gained the parameters current and commit.
+CATALOG_DIGEST = "da35305b43884b340e4ea7b0534f78d6c0055e4e293bd922fb0164fa10f02194"
 
 
 @pytest.fixture(scope="module")

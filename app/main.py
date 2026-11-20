@@ -115,15 +115,17 @@ def create_app(
             )
             actions.service = service
             analysis: AnalysisService | None = None
+            changes: HttpChanges | None = None
+            if settings.coolify_url and settings.coolify_token:
+                changes = HttpChanges(
+                    client, settings.coolify_url, settings.coolify_token, settings.bitbucket_read_tokens
+                )
             if agent is not None:
                 llm, budget = agent
                 sources = build_sources(
                     settings.victoria_logs_url, settings.victoria_metrics_url, settings.victoria_traces_url, client
                 )
-                if settings.coolify_url and settings.coolify_token:
-                    changes = HttpChanges(
-                        client, settings.coolify_url, settings.coolify_token, settings.bitbucket_read_tokens
-                    )
+                if changes is not None:
                     sources = replace(sources, changes=changes)
                 analyst = Analyst(
                     llm,
@@ -171,7 +173,7 @@ def create_app(
             app.state.people = {p.slack_user_id: p.name for p in settings.oncall_people}
             app.state.runner_tokens = {h: t.get_secret_value() for h, t in settings.runner_tokens.items()}
             action_signals = Signals(sessions, service, clock)
-            approvals = RunbookApprovals(sessions, action_jobs, active_chat, clock, locale=locale)
+            approvals = RunbookApprovals(sessions, action_jobs, active_chat, clock, locale=locale, deployments=changes)
             actions.approvals = approvals
             fix_prs = FixPullRequests(
                 sessions,

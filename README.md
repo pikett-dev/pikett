@@ -256,7 +256,7 @@ Every integration is optional. Without its settings a feature is switched off, n
 
 ### Without Coolify
 
-Coolify is used in four places: the deploy history for the analyst, the backup check, the Coolify version check, and the `container_restart` and `redeploy_previous` runbooks. Without `COOLIFY_URL` these are off and the service runs without them. The Alloy compose file on the app server attaches to the Docker network `coolify`; without Coolify, change the network in `deploy/app-host/compose.yml` to the one your applications use (both the `networks:` of the `alloy` service and the top-level `networks:` entry `coolify`, which is declared `external: true`). A deploy source for plain `docker compose` or another platform is a `ChangeSource` implementation (`app/agent/ports.py`) and a `Coolify`-like protocol in `runner/runbooks.py`. Contributions welcome.
+Coolify is used in four places: the deploy history for the analyst, the backup check, the Coolify version check, and the `container_restart` and `redeploy_previous` runbooks. Without `COOLIFY_URL` these are off and the service runs without them (a rollback proposal needs the ops service to read the deployments, so without it no rollback is offered). The Alloy compose file on the app server attaches to the Docker network `coolify`; without Coolify, change the network in `deploy/app-host/compose.yml` to the one your applications use (both the `networks:` of the `alloy` service and the top-level `networks:` entry `coolify`, which is declared `external: true`). A deploy source for plain `docker compose` or another platform is a `ChangeSource` implementation (`app/agent/ports.py`) and a `Coolify`-like protocol in `runner/runbooks.py`. Contributions welcome.
 
 ### Runbook catalog
 

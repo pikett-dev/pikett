@@ -1,4 +1,5 @@
 import base64
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -9,6 +10,8 @@ from sqlalchemy import select, update
 
 from app.actions.approvals import ACTION_ID, RunbookApprovals, message, runbook_prompt
 from app.actions.service import VALID_FOR, ActionError, ActionService
+from app.agent.errors import SourceError
+from app.agent.ports import Deployment
 from app.config import Settings
 from app.main import create_app
 from app.models import ActionJob, Incident, IncidentAnalysis
@@ -126,6 +129,97 @@ async def test_a_proposal_with_an_application_carries_it_as_a_parameter(service,
     text, blocks = chat.messages[0]
     assert f"application=core ({APP})" in text and "medium risk" in text  # the approver sees the name
     assert "core" in button_of(blocks)["confirm"]["text"]["text"]  # and so does the dialog
+
+
+@dataclass
+class FakeDeployments:
+    """What Coolify says about one application: its deployments, newest first, or an error."""
+
+    rows: list[Deployment] = field(default_factory=list)
+    error: Exception | None = None
+    asked: list[str] = field(default_factory=list)
+
+    async def application_deployments(self, uuid: str) -> list[Deployment]:
+        self.asked.append(uuid)
+        if self.error:
+            raise self.error
+        return self.rows
+
+
+def deploy(commit: str, status: str = "finished", pr: int = 0) -> Deployment:
+    return Deployment("core", None, commit, "msg", status, START, START, pr, False)
+
+
+CURRENT, TARGET = "c0ffee1234567890", "badc0de1234567890"
+ROLLBACK = {"runbook": "redeploy_previous", "runbook_application": APP}
+
+
+def rollback_approvals(sessions, jobs, chat, clock, source) -> RunbookApprovals:
+    return RunbookApprovals(sessions, jobs, chat, clock, locale=EN, deployments=source)
+
+
+async def test_a_rollback_proposal_fixes_the_target_commit_and_the_approval_shows_both(
+    service, sessions, jobs, chat, clock
+) -> None:
+    await open_incident(service)
+    source = FakeDeployments([deploy(CURRENT), deploy("1111111aaaaaaa", pr=5), deploy(TARGET)])
+    await rollback_approvals(sessions, jobs, chat, clock, source).offer(
+        await analysis_row(sessions, **ROLLBACK), "C1", "ts-1"
+    )
+
+    [job] = await all_jobs(sessions)
+    assert job.params == {"application": APP, "current": CURRENT, "commit": TARGET}
+    assert source.asked == [APP]
+    text, blocks = chat.messages[0]
+    assert f"commit {CURRENT[:12]} to {TARGET[:12]}" in text
+    assert f"commit {CURRENT[:12]} to {TARGET[:12]}" in button_of(blocks)["confirm"]["text"]["text"]
+
+
+async def test_the_signed_job_carries_the_approved_commits_to_the_runner(service, sessions, jobs, chat, clock) -> None:
+    await open_incident(service)
+    source = FakeDeployments([deploy(CURRENT), deploy(TARGET)])
+    approvals = rollback_approvals(sessions, jobs, chat, clock, source)
+    await approvals.offer(await analysis_row(sessions, **ROLLBACK), "C1", "ts-1")
+    [job] = await all_jobs(sessions)
+    assert await approvals.approve(job.action_id, ALICE) is None
+
+    envelope = await jobs.claim(HOST)
+
+    assert envelope is not None
+    payload = envelope["job"] if "job" in envelope else envelope
+    assert payload["params"] == {"application": APP, "current": CURRENT, "commit": TARGET}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        None,  # Coolify is not configured on the ops service
+        FakeDeployments(error=SourceError("Coolify is not reachable (ConnectError)")),
+        FakeDeployments([deploy(CURRENT)]),  # nothing earlier to go back to
+        FakeDeployments([deploy(CURRENT), deploy(TARGET, "failed")]),  # the earlier one never went live
+        FakeDeployments([deploy("HEAD"), deploy("HEAD")]),
+    ],
+)
+async def test_a_rollback_without_a_known_target_gets_no_job_and_no_button(
+    service, sessions, jobs, chat, clock, source
+) -> None:
+    await open_incident(service)
+    await rollback_approvals(sessions, jobs, chat, clock, source).offer(
+        await analysis_row(sessions, **ROLLBACK), "C1", "ts-1"
+    )
+    assert await all_jobs(sessions) == [] and chat.messages == []
+
+
+async def test_a_rollback_of_an_application_that_is_not_listed_asks_coolify_nothing(
+    service, sessions, jobs, chat, clock
+) -> None:
+    await open_incident(service)
+    source = FakeDeployments([deploy(CURRENT), deploy(TARGET)])
+    fields = {**ROLLBACK, "runbook_application": "zzzzzzzzzzzzzzzzzzzzzzzz"}
+    await rollback_approvals(sessions, jobs, chat, clock, source).offer(
+        await analysis_row(sessions, **fields), "C1", "ts-1"
+    )
+    assert await all_jobs(sessions) == [] and chat.messages == [] and source.asked == []
 
 
 async def test_the_same_analysis_is_offered_once(service, sessions, approvals, chat) -> None:

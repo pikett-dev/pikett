@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.actions.service import ActionError, ActionService
+from app.actions.target import DeploymentSource, redeploy_target
 from app.i18n import Locale
 from app.models import ActionJob, Incident, IncidentAnalysis
 from app.notify.base import ChatNotifier
@@ -64,8 +65,18 @@ def message(
     risk = locale.label("actions.risk", book.risk) if book else ""
     shown = []
     for key, value in sorted(job.params.items()):
+        if key in ("commit", "current"):  # shown as one change below
+            continue
         name = (applications or {}).get(str(value)) if key == "application" else None
         shown.append(f"{key}={name} ({value})" if name else f"{key}={value}")
+    if "commit" in job.params:
+        shown.append(
+            locale.t(
+                "actions.commit_change",
+                current=str(job.params.get("current", "?"))[:12],
+                target=str(job.params["commit"])[:12],
+            )
+        )
     params = ", ".join(shown)
     head = locale.t("actions.head", title=title, host=job.host) + (f" ({params})" if params else "")
     head += f", {risk}" if risk else ""
@@ -108,9 +119,11 @@ class RunbookApprovals:
         clock: Callable[[], datetime],
         *,
         locale: Locale,
+        deployments: DeploymentSource | None = None,
     ) -> None:
         self._sessions, self._jobs, self._chat, self._clock = sessions, jobs, chat, clock
         self._locale = locale
+        self._deployments = deployments
 
     async def offer(self, analysis: IncidentAnalysis, channel: str, thread_ts: str) -> None:
         """Turn the analysis' proposal into a job and a button in the incident thread. Never raises."""
@@ -130,6 +143,14 @@ class RunbookApprovals:
             params: dict[str, Any] = {}
             if "application" in book.params:
                 params["application"] = str(data.get("runbook_application") or "")
+            if "commit" in book.params:  # a rollback: fix the target now, so the approval shows what will happen
+                host = str(data.get("runbook_host") or "")
+                listed = params["application"] in self._jobs.applications.get(host, {})  # propose checks it too
+                found = await redeploy_target(self._deployments, params["application"]) if listed else None
+                if found is None:
+                    log.info("proposal of analysis %s not offered: no target commit could be told", analysis.id)
+                    return
+                params["current"], params["commit"] = found
             job = await self._jobs.propose(
                 runbook,
                 params,

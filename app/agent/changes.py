@@ -145,6 +145,10 @@ class HttpChanges:
             )
         return result
 
+    async def application_deployments(self, uuid: str) -> list[Deployment]:
+        """The latest deployments of one application by its Coolify UUID, newest first. Raises SourceError."""
+        return await self._read_deployments({"uuid": uuid, "name": uuid})
+
     async def deployments(self) -> tuple[list[Deployment], list[str]]:
         apps = await self._applications()
         answers = await asyncio.gather(*(self._app_deployments(a) for a in apps))

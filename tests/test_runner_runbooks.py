@@ -109,10 +109,26 @@ def test_a_coolify_error_is_reported_without_a_body(tmp_path) -> None:
 def test_redeploy_rolls_back_to_the_commit_before_the_current_one(tmp_path) -> None:
     rows = [deployment("c3"), deployment("c2", pr=7), deployment("c2f", "failed"), deployment("c3"), deployment("c1")]
     coolify = FakeCoolify(rows)
-    outcome = runbooks(tmp_path, coolify=coolify)(job("redeploy_previous", application=APP))
+    outcome = runbooks(tmp_path, coolify=coolify)(job("redeploy_previous", application=APP, current="c3", commit="c1"))
     assert outcome.ok
     assert coolify.calls == [("deployments", APP), ("rollback", APP, "c1")]
     assert "c3" in outcome.summary and "c1" in outcome.summary
+
+
+def test_redeploy_refuses_when_a_new_deploy_moved_the_target_since_the_approval(tmp_path) -> None:
+    # Approved: go back from c3 to c1. Meanwhile c4 was deployed, so a rollback would now go to c3.
+    coolify = FakeCoolify([deployment("c4"), deployment("c3"), deployment("c1")])
+    outcome = runbooks(tmp_path, coolify=coolify)(job("redeploy_previous", application=APP, current="c3", commit="c1"))
+    assert not outcome.ok and "refused" in outcome.summary
+    assert "c4" in outcome.summary and "c3" in outcome.summary and "c1" in outcome.summary
+    assert coolify.calls == [("deployments", APP)]  # nothing was rolled back
+
+
+def test_redeploy_refuses_when_only_the_current_commit_differs_from_the_approved_one(tmp_path) -> None:
+    coolify = FakeCoolify([deployment("c9"), deployment("c1")])
+    outcome = runbooks(tmp_path, coolify=coolify)(job("redeploy_previous", application=APP, current="c3", commit="c1"))
+    assert not outcome.ok and "refused" in outcome.summary
+    assert coolify.calls == [("deployments", APP)]
 
 
 def test_redeploy_without_an_earlier_deployment_fails_and_changes_nothing(tmp_path) -> None:

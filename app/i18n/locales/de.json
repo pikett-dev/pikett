@@ -106,6 +106,7 @@
   "actions.head": ":gear: *{title}* auf *{host}*",
   "actions.proposed": "{head}. Freigeben? Gilt bis {at}.",
   "actions.confirm_title": "Aktion freigeben?",
+  "actions.commit_change": "Commit {current} auf {target}",
   "actions.confirm_subject": "{title} auf {host}",
   "actions.approved_by": " Freigegeben von <@{id}> um {at}.",
   "actions.state.expired_unapproved": "Nicht freigegeben, die Frist ist abgelaufen.",
