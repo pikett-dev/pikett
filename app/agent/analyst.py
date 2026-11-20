@@ -63,6 +63,9 @@ def system_prompt(project_name: str, stack_description: str, language: str = "en
     )
 
 
+MAX_RELATED = 20  # the other alerts of one incident that go to the model; more would only cost tokens
+
+
 @dataclass(frozen=True)
 class IncidentContext:
     title: str
@@ -71,6 +74,8 @@ class IncidentContext:
     started_at: datetime
     labels: dict[str, str] = field(default_factory=dict)
     annotations: dict[str, str] = field(default_factory=dict)
+    # The other alerts of the incident (name, severity, status, labels), the ones that joined the first alert.
+    related: list[tuple[str, str, str, dict[str, str]]] = field(default_factory=list)
 
     def describe(self) -> str:
         lines = [
@@ -81,6 +86,9 @@ class IncidentContext:
         ]
         lines += [f"Label {k}: {v}" for k, v in sorted(self.labels.items())]
         lines += [f"Annotation {k}: {v}" for k, v in sorted(self.annotations.items())]
+        for name, severity, status, labels in self.related[:MAX_RELATED]:
+            shown = ", ".join(f"{k}={v}" for k, v in sorted(labels.items()) if k not in ("alertname", "severity"))
+            lines.append(f"Related alert of this incident: {name} ({severity}, {status}) {shown}".rstrip())
         return "\n".join(lines)
 
 

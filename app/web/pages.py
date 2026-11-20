@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.service import AnalysisService
-from app.models import ActionJob, FixPr, Incident, IncidentAnalysis, IncidentEvent
+from app.models import ActionJob, FixPr, Incident, IncidentAlert, IncidentAnalysis, IncidentEvent
 from app.rules import RuleSource
 from app.web import activity
 from app.web.activity import people_names
@@ -52,6 +52,11 @@ async def incident_detail(incident_id: int, request: Request) -> HTMLResponse:
                 select(IncidentEvent).where(IncidentEvent.incident_id == incident_id).order_by(IncidentEvent.at)
             )
         ).all()
+        alerts = (
+            await session.scalars(
+                select(IncidentAlert).where(IncidentAlert.incident_id == incident_id).order_by(IncidentAlert.id)
+            )
+        ).all()
         analyses = (
             await session.scalars(
                 select(IncidentAnalysis)
@@ -84,6 +89,7 @@ async def incident_detail(incident_id: int, request: Request) -> HTMLResponse:
         "details": {e.id: named(e.detail, people) for e in events},
         "incident": incident,
         "alertname": alertname,
+        "alerts": alerts if len(alerts) > 1 else [],  # an incident of one alert has nothing to group
         "rule": rule,
         "events": events,
         "analyses": analyses,

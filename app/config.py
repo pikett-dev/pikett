@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     oncall_people: list[Person] = []
     # Monday that starts rotation week 0 (ISO date).
     oncall_anchor: str = "2026-10-19"
+    # Alerts of one host that arrive together become one incident (app/incidents/grouping.py). An incident whose
+    # first alert is a key absorbs the listed alerts of the same host for as long as it is open, JSON like
+    # {"AppHostSilent": ["ContainerGone"]}. Set {} to group by the time window only.
+    alert_suppressions: dict[str, list[str]] = {"AppHostSilent": ["ContainerGone"]}
     # An unacknowledged P1 is paged again after this many minutes (0: page once, at most one day).
     page_repeat_minutes: int = Field(5, ge=0, le=1440)
 

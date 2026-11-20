@@ -28,7 +28,7 @@ from app.agent.budget import Budget, BudgetStatus
 from app.agent.pricing import money
 from app.i18n import Locale
 from app.incidents.memory import latest_backed_analysis
-from app.models import Incident, IncidentAnalysis
+from app.models import Incident, IncidentAlert, IncidentAnalysis
 from app.notify.base import ChatNotifier
 from app.notify.blocks import analysis_text, feedback_blocks, feedback_question, known_solution_text
 
@@ -146,7 +146,15 @@ class AnalysisService:
             incident = await session.get(Incident, incident_id)
             if incident is None:
                 return self._locale.t("errors.incident_not_found")
+            related_rows = (
+                await session.scalars(
+                    select(IncidentAlert)
+                    .where(IncidentAlert.incident_id == incident_id, IncidentAlert.fingerprint != incident.fingerprint)
+                    .order_by(IncidentAlert.id)
+                )
+            ).all()
             context = IncidentContext(
+                related=[(a.alertname, a.severity, a.status, dict(a.labels)) for a in related_rows],
                 title=incident.title,
                 severity=incident.severity,
                 summary=incident.annotations.get("summary", ""),

@@ -51,6 +51,8 @@ def incident_blocks(locale: Locale, view: IncidentView, *, analyze_button: bool 
     if view.resolved_at:
         since += locale.t("slack.incident.resolved_at", at=locale.clock(view.resolved_at))
     lines.append(since)
+    if view.related:
+        lines.append(locale.t("slack.incident.related", n=len(view.related), names=escape(", ".join(view.related[:8]))))
     if not resolved and view.oncall_slack_id:
         lines.append(locale.t("slack.incident.oncall", id=view.oncall_slack_id))
     if view.acked_by:

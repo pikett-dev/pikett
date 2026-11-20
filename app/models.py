@@ -50,6 +50,25 @@ class Incident(Base):
     resolution_posted_at: Mapped[datetime | None] = _ts()
 
 
+class IncidentAlert(Base):
+    """One alert of an incident: the lead that opened it and the related ones that joined. Schema in app/migrations."""
+
+    __tablename__ = "incident_alert"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    incident_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("incident.id", ondelete="CASCADE"))
+    fingerprint: Mapped[str] = mapped_column(Text)
+    alertname: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    labels: Mapped[dict[str, str]] = mapped_column(JSONB)
+    annotations: Mapped[dict[str, str]] = mapped_column(JSONB)
+    absorbed: Mapped[bool] = mapped_column(Boolean, default=False)
+    started_at: Mapped[datetime] = _ts()
+    last_seen_at: Mapped[datetime] = _ts()
+    resolved_at: Mapped[datetime | None] = _ts()
+
+
 class IncidentEvent(Base):
     __tablename__ = "incident_event"
 

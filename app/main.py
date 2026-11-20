@@ -113,6 +113,7 @@ def create_app(
                 settings.base_url,
                 locale=locale,
                 page_repeat=timedelta(minutes=settings.page_repeat_minutes),
+                suppressions={name: tuple(absorbed) for name, absorbed in settings.alert_suppressions.items()},
             )
             actions.service = service
             analysis: AnalysisService | None = None

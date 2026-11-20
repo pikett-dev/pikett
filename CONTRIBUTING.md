@@ -34,7 +34,7 @@ uv run pytest
 - **No secrets, ever.** No tokens, keys, passwords, real hostnames, IP addresses, Slack IDs or customer data, not even in tests. Use placeholders (`<token>`, `app-1`, `acme/api`, `alice@example.com`). CI runs gitleaks and will fail.
 - **No project-specific code.** Pikett is used by several teams. What differs between them goes into settings or behind a port, never into `if project == ...`.
 - **English** for code, comments, docstrings, commit messages and documentation.
-- **Migrations** are numbered SQL files in `app/migrations`. Never edit one that is in a release; add the next number.
+- **Migrations** are numbered SQL files in `app/migrations`. Never edit one that is in a release; add the next number. From 018 on, add the way back as `app/migrations/down/<name>.down.sql` (it also deletes its row in `schema_migration`) and cover it with a test that runs up, down and up again.
 - **Incident logic goes through `IncidentService`.** Slack, ntfy, the model and external APIs sit behind ports, so tests use fakes.
 - **The agent stays read-only.** A new agent tool must not change anything. Anything that acts goes into the runbook catalog in `runner/` and needs an approval.
 - **Mask before the model.** Text that can reach the model goes through `app/agent/masking.py`. A new kind of sensitive value gets a pattern and a test.

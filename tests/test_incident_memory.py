@@ -67,6 +67,7 @@ async def test_unbacked_failed_or_other_alarms_are_not_a_known_solution(service,
     await reopen(service, clock, host="app-1")
     await add_analysis(sessions, 1, clock, verified=False)
     await add_analysis(sessions, 1, clock, status="failed")
+    clock.advance(timedelta(minutes=6))  # later than the grouping window: a different alarm is its own incident
     await service.handle_alerts([alert("OtherAlarm", host="app-1")])
     await add_analysis(sessions, 3, clock)
     first, second, other = await incidents(sessions)

@@ -3,18 +3,18 @@ import hashlib
 import json
 import logging
 import weakref
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import last_run, mark_run
 from app.i18n import Locale
-from app.incidents import decide
+from app.incidents import decide, grouping
 from app.incidents.memory import INTERNAL_ORIGIN, memory_key
 from app.incidents.schemas import AlertIn
-from app.models import Incident, IncidentEvent
+from app.models import Incident, IncidentAlert, IncidentEvent
 from app.notify.base import ChatNotifier, IncidentView, Pager
 from app.oncall import OnCall
 from app.timefmt import minutes
@@ -23,7 +23,19 @@ log = logging.getLogger(__name__)
 
 SEVERITIES = {"P1", "P2", "P3"}
 # The kinds of timeline entries `_event` writes; each has a text `web.incident.event.<kind>` in every language.
-EVENT_KINDS = ("opened", "posted", "paged", "repaged", "escalated", "reminder", "acked", "silenced", "resolved")
+EVENT_KINDS = (
+    "opened",
+    "posted",
+    "paged",
+    "repaged",
+    "escalated",
+    "reminder",
+    "acked",
+    "silenced",
+    "resolved",
+    "alert_added",
+    "alert_resolved",
+)
 DEFAULT_SEVERITY = "P2"
 
 # vmalert has a rule that always fires. If it stops arriving, the alerting pipeline itself is broken.
@@ -57,9 +69,11 @@ class IncidentService:
         *,
         locale: Locale,
         page_repeat: timedelta,
+        suppressions: Mapping[str, tuple[str, ...]] = grouping.DEFAULT_SUPPRESSIONS,
     ) -> None:
         self._locale = locale
         self._page_repeat = page_repeat
+        self._suppressions = suppressions
         self._sessions = sessions
         self._chat = chat
         self._pager = pager
@@ -76,42 +90,73 @@ class IncidentService:
     async def handle_alerts(self, alerts: list[AlertIn]) -> None:
         now = self._clock()
         touched: list[int] = []
+        refresh: set[int] = set()
+        # An absorbing alert first, so it is the lead of the incident its related alerts join (and the memory key of
+        # the incident is the same whatever order the alerts arrive in).
+        ordered = sorted(alerts, key=lambda alert: alert.labels.get("alertname") not in self._suppressions)
         async with self._sessions() as session, session.begin():
-            for alert in alerts:
+            for alert in ordered:
                 if alert.labels.get("alertname") == WATCHDOG:
                     await mark_run(session, "watchdog", now)
                     continue
-                incident = await self._apply_alert(session, alert, now)
+                incident, changed = await self._apply_alert(session, alert, now)
                 if incident is not None:
                     touched.append(incident.id)
+                    if changed:
+                        refresh.add(incident.id)
         for incident_id in touched:
             await self.deliver(incident_id)
+            if incident_id in refresh:
+                await self._refresh_by_id(incident_id)
 
-    async def _apply_alert(self, session: AsyncSession, alert: AlertIn, now: datetime) -> Incident | None:
+    async def _apply_alert(self, session: AsyncSession, alert: AlertIn, now: datetime) -> tuple[Incident | None, bool]:
+        """Apply one alert. Returns the incident to deliver (None: nothing to tell anyone) and whether its chat
+        message has to be redrawn because the set of alerts or the severity changed."""
         fp = fingerprint(alert.labels)
-        open_incident = await session.scalar(
-            select(Incident).where(Incident.fingerprint == fp, Incident.status == "open")
+        name = alert.labels.get("alertname") or self._locale.t("incident.unnamed")
+        host = grouping.host_of(alert.labels) if grouping.groupable(alert.labels, PIPELINE_ALERT) else None
+        # Two requests for one host (or one alert) must not both open an incident: serialize on the host.
+        await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"incident:{host or fp}"))))
+        row = await session.scalar(
+            select(IncidentAlert)
+            .join(Incident, Incident.id == IncidentAlert.incident_id)
+            .where(IncidentAlert.fingerprint == fp, Incident.status == "open")
+            .order_by(IncidentAlert.id.desc())
+            .limit(1)
+            .with_for_update()
         )
-        if alert.is_resolved(now):
-            if open_incident is None:
-                return None
-            open_incident.status = "resolved"
-            open_incident.resolved_at = now
-            self._event(session, open_incident, now, "resolved")
-            return open_incident
+        incident = await session.get(Incident, row.incident_id) if row is not None else None
 
-        if open_incident is not None:
-            open_incident.last_seen_at = now
-            if open_incident.annotations != alert.annotations:
-                open_incident.annotations = alert.annotations
-            return None
+        if alert.is_resolved(now):
+            if row is None or incident is None or row.status != "open":
+                return None, False
+            return await self._resolve_alert(session, incident, row, now)
+
+        if row is not None and incident is not None:
+            incident.last_seen_at = row.last_seen_at = now
+            if row.annotations != alert.annotations:
+                row.annotations = alert.annotations
+                if row.fingerprint == incident.fingerprint:
+                    incident.annotations = alert.annotations
+            if row.status == "open":
+                return None, False
+            # The alert fired again while another alert keeps the incident open: it is back in the incident.
+            row.status, row.resolved_at = "open", None
+            self._event(session, incident, now, "alert_added", name)
+            return incident, True
 
         severity = alert.labels.get("severity", DEFAULT_SEVERITY)
+        severity = severity if severity in SEVERITIES else DEFAULT_SEVERITY
+        if host is not None:
+            placement = await self._place(session, name, host, now)
+            if placement is not None:
+                return await self._join(session, placement, alert, fp, name, severity, now)
+
         title = alert.labels.get("alertname", self._locale.t("incident.unnamed"))
         incident = Incident(
             fingerprint=fp,
             title=title,
-            severity=severity if severity in SEVERITIES else DEFAULT_SEVERITY,
+            severity=severity,
             status="open",
             labels=alert.labels,
             annotations=alert.annotations,
@@ -123,8 +168,78 @@ class IncidentService:
         )
         session.add(incident)
         await session.flush()
+        session.add(self._alert_row(incident.id, alert, fp, name, severity, now, absorbed=False))
         self._event(session, incident, now, "opened")
-        return incident
+        return incident, False
+
+    @staticmethod
+    def _alert_row(
+        incident_id: int, alert: AlertIn, fp: str, name: str, severity: str, now: datetime, *, absorbed: bool
+    ) -> IncidentAlert:
+        return IncidentAlert(
+            incident_id=incident_id,
+            fingerprint=fp,
+            alertname=name,
+            severity=severity,
+            status="open",
+            labels=alert.labels,
+            annotations=alert.annotations,
+            absorbed=absorbed,
+            started_at=alert.startsAt or now,
+            last_seen_at=now,
+        )
+
+    async def _place(self, session: AsyncSession, name: str, host: str, now: datetime) -> grouping.Placement | None:
+        found = (
+            await session.scalars(
+                select(Incident)
+                .where(
+                    Incident.status == "open",
+                    Incident.title != PIPELINE_ALERT,
+                    Incident.labels["host"].astext == host,
+                    ~Incident.labels.contains(INTERNAL_ORIGIN),
+                )
+                .order_by(Incident.started_at, Incident.id)
+            )
+        ).all()
+        candidates = [grouping.OpenIncident(i.id, i.labels.get("alertname", i.title), i.started_at) for i in found]
+        return grouping.choose(name, candidates, self._suppressions, now)
+
+    async def _join(
+        self,
+        session: AsyncSession,
+        placement: grouping.Placement,
+        alert: AlertIn,
+        fp: str,
+        name: str,
+        severity: str,
+        now: datetime,
+    ) -> tuple[Incident | None, bool]:
+        incident = await session.get(Incident, placement.incident_id)
+        if incident is None:  # deleted between the query and now: open a fresh incident next round
+            return None, False
+        session.add(self._alert_row(incident.id, alert, fp, name, severity, now, absorbed=placement.absorbed))
+        incident.last_seen_at = now
+        incident.severity = grouping.worst(incident.severity, severity)  # a P1 in a P2 incident pages (see `_page`)
+        self._event(session, incident, now, "alert_added", name)
+        return incident, True
+
+    async def _resolve_alert(
+        self, session: AsyncSession, incident: Incident, row: IncidentAlert, now: datetime, detail: str = ""
+    ) -> tuple[Incident | None, bool]:
+        """Close one alert. The incident closes with its last open alert."""
+        row.status, row.resolved_at = "resolved", now
+        others_open = await session.scalar(
+            select(func.count()).where(
+                IncidentAlert.incident_id == incident.id, IncidentAlert.status == "open", IncidentAlert.id != row.id
+            )
+        )
+        if others_open:
+            self._event(session, incident, now, "alert_resolved", row.alertname)
+            return incident, True
+        incident.status, incident.resolved_at = "resolved", now
+        self._event(session, incident, now, "resolved", detail)
+        return incident, False
 
     @staticmethod
     def _event(session: AsyncSession, incident: Incident, at: datetime, kind: str, detail: str = "") -> None:
@@ -138,7 +253,16 @@ class IncidentService:
             lock = self._locks[incident_id] = asyncio.Lock()
         return lock
 
-    def _view(self, incident: Incident, now: datetime) -> IncidentView:
+    async def _related(self, session: AsyncSession, incident: Incident) -> tuple[str, ...]:
+        """The names of the other alerts of the incident, in the order they joined."""
+        names = await session.scalars(
+            select(IncidentAlert.alertname)
+            .where(IncidentAlert.incident_id == incident.id, IncidentAlert.fingerprint != incident.fingerprint)
+            .order_by(IncidentAlert.id)
+        )
+        return tuple(names)
+
+    def _view(self, incident: Incident, now: datetime, related: tuple[str, ...] = ()) -> IncidentView:
         person = self._oncall.primary(now)
         return IncidentView(
             id=incident.id,
@@ -152,6 +276,7 @@ class IncidentService:
             silenced_until=incident.silenced_until,
             url=f"{self._base_url}/incidents/{incident.id}",
             oncall_slack_id=person.slack_user_id if person else None,
+            related=related,
         )
 
     async def deliver(self, incident_id: int) -> None:
@@ -162,7 +287,7 @@ class IncidentService:
                 incident = await session.get(Incident, incident_id)
                 if incident is None:
                     return
-                view = self._view(incident, now)
+                view = self._view(incident, now, await self._related(session, incident))
                 await self._post(session, incident, view, now)
                 await self._page(session, incident, view, now)
                 await self._announce_resolution(session, incident, view, now)
@@ -241,20 +366,28 @@ class IncidentService:
         )
 
     async def _close_stale(self, now: datetime) -> None:
+        """Close alerts vmalert stopped renewing without a "resolved"; an incident closes with its last alert."""
         closed: list[int] = []
         async with self._sessions() as session, session.begin():
-            stale = await session.scalars(
-                select(Incident).where(
-                    Incident.status == "open",
-                    Incident.last_seen_at < now - STALE_AFTER,
-                    Incident.title != PIPELINE_ALERT,
-                    ~Incident.labels.contains(INTERNAL_ORIGIN),
+            stale = (
+                await session.execute(
+                    select(IncidentAlert, Incident)
+                    .join(Incident, Incident.id == IncidentAlert.incident_id)
+                    .where(
+                        IncidentAlert.status == "open",
+                        IncidentAlert.last_seen_at < now - STALE_AFTER,
+                        Incident.status == "open",
+                        Incident.title != PIPELINE_ALERT,
+                        ~Incident.labels.contains(INTERNAL_ORIGIN),
+                    )
+                    .order_by(IncidentAlert.id)
+                    .with_for_update(of=IncidentAlert)
                 )
-            )
-            for incident in stale:
-                incident.status, incident.resolved_at = "resolved", now
-                self._event(session, incident, now, "resolved", "no longer reported by vmalert")
-                closed.append(incident.id)
+            ).all()
+            for row, incident in stale:
+                done, _ = await self._resolve_alert(session, incident, row, now, "no longer reported by vmalert")
+                if done is not None and done.status == "resolved":
+                    closed.append(done.id)
         for incident_id in closed:
             await self.deliver(incident_id)
 
@@ -366,6 +499,16 @@ class IncidentService:
         if incident.slack_channel is None or incident.slack_ts is None:
             return
         try:
-            await self._chat.update_incident(self._view(incident, now), incident.slack_channel, incident.slack_ts)
+            async with self._sessions() as session:
+                related = await self._related(session, incident)
+            view = self._view(incident, now, related)
+            await self._chat.update_incident(view, incident.slack_channel, incident.slack_ts)
         except Exception:
             log.exception("updating the chat message of incident %s failed", incident.id)
+
+    async def _refresh_by_id(self, incident_id: int) -> None:
+        """Redraw the chat message after alerts joined, left or changed the severity."""
+        async with self._lock_for(incident_id), self._sessions() as session:
+            incident = await session.get(Incident, incident_id)
+        if incident is not None:
+            await self._refresh_message(incident, self._clock())

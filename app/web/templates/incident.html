@@ -13,6 +13,18 @@
   {% if alertname %}<tr><th>{{ t('web.incident.rule') }}</th><td>{% if rule %}<strong>{{ rule.name }}</strong> <span class="muted">{{ t('web.incident.rule_group', group=rule.group) }}</span>
     <div><code class="expr">{{ rule.expression }}</code></div>{% else %}{{ alertname }}{% endif %}</td></tr>{% endif %}
 </table>
+{% if alerts %}
+<h2>{{ t('web.incident.alerts', n=alerts | length) }}</h2>
+<table>
+  <thead><tr><th>{{ t('web.incidents.alert') }}</th><th>{{ t('web.incidents.level') }}</th><th>{{ t('web.incidents.status') }}</th><th>{{ t('web.incidents.started') }}</th></tr></thead>
+  {% for a in alerts %}<tr>
+    <td><strong>{{ a.alertname }}</strong>{% if a.fingerprint == incident.fingerprint %} <span class="muted">{{ t('web.incident.alert_lead') }}</span>{% elif a.absorbed %} <span class="muted">{{ t('web.incident.alert_absorbed') }}</span>{% endif %}
+      <div class="muted">{{ [a.labels.get('host'), a.labels.get('app') or a.labels.get('service.name') or a.labels.get('container')] | select | join(' · ') }}</div></td>
+    <td class="{{ a.severity }}">{{ a.severity }}</td>
+    <td class="{{ 'resolved' if a.status == 'resolved' else a.severity }}">{{ t('slack.state.resolved' if a.status == 'resolved' else 'slack.state.open') }}</td>
+    <td>{{ a.started_at | local }}</td></tr>{% endfor %}
+</table>
+{% endif %}
 {% if incident.known_from_incident_id %}<p class="muted">{{ t('web.incident.known_before') }}<a href="/incidents/{{ incident.known_from_incident_id }}">Incident #{{ incident.known_from_incident_id }}</a>{{ t('web.incident.known_after') }}</p>{% endif %}
 {% if budget is not none or analyses %}
 <h2>{{ t('web.incident.ai') }}</h2>

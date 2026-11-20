@@ -20,6 +20,7 @@ class IncidentView:
     silenced_until: datetime | None
     url: str
     oncall_slack_id: str | None
+    related: tuple[str, ...] = ()  # names of the other alerts of the incident, besides the one that opened it
 
 
 class ChatNotifier(Protocol):
