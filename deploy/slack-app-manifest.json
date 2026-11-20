@@ -16,8 +16,8 @@
       {
         "command": "/pikett",
         "description": "Maintenance windows and more",
-        "usage_hint": "silence host=app-1 2h why | silence list | silence end 3",
-        "should_escape": false
+        "usage_hint": "silence host=app-1 2h why | oncall swap bob 2d | oncall quiet 22:00-07:00",
+        "should_escape": true
       }
     ]
   },

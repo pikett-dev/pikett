@@ -142,7 +142,8 @@ def _error_ratio(service: str, window: str) -> str:
 
 
 def _slow_ratio(service: str, threshold: float, window: str) -> str:
-    fast = f'sum(rate({{__name__="{BUCKET}", {_selector(service, f"le={json.dumps(repr(threshold))}")}}}[{window}]))'
+    bound = "le=" + json.dumps(_number_text(threshold))
+    fast = f'sum(rate({{__name__="{BUCKET}", {_selector(service, bound)}}}[{window}]))'
     total = f'sum(rate({{__name__="{BUCKET}", {_selector(service, "le=" + json.dumps("+Inf"))}}}[{window}]))'
     return f"(1 - {fast} / {total})"
 

@@ -132,7 +132,8 @@ def _change(locale: Locale, rules: RuleFiles, stat: AlarmStat, minutes: int) -> 
     if len(diff) > MAX_DIFF_CHARS:
         return [locale.t("review.diff_cannot", rule=escape(stat.alertname))]
     fence = "`" * 3
-    return [locale.t("review.diff_head", file=ref.file), f"{fence}\n{diff.replace(fence, chr(39) * 3)}{fence}"]
+    # Slack reads & < > in a code block too: they go out as entities and come back as the characters when copied.
+    return [locale.t("review.diff_head", file=ref.file), f"{fence}\n{escape(diff.replace(fence, chr(39) * 3))}{fence}"]
 
 
 async def review_lines(

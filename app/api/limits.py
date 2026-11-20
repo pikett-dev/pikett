@@ -28,6 +28,7 @@ DEFAULT_LIMITS: Mapping[str, int] = {
     "/api/v2/inputs/": INPUTS_LIMIT,
     "/api/v1/host-reports": HOST_REPORTS_LIMIT,
     "/api/v1/runner/": RUNNER_LIMIT,
+    "/silences": 8 * 1024,  # the form of a maintenance window and its end button
     "/api/": API_DEFAULT_LIMIT,  # last: the first matching entry wins
 }
 

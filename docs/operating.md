@@ -27,17 +27,17 @@ What to know:
 
 ### More inputs: error trackers, CI and Coolify deploys
 
-vmalert is not the only thing that can open an incident. Each source below is off until you set its secret, and an incident from it goes through the same grouping, paging, windows and analysis as any other. Their alerts carry the label `input=<source>`: a webhook speaks once instead of being renewed every minute, so the incident ends with the source's own "fixed" event, or after a day without news. The endpoint is `POST /api/v2/inputs/<source>`, reachable the same way as `/api/v2/alerts` (inside the tailnet).
+vmalert is not the only thing that can open an incident. Each source below is off until you set its secret, and an incident from it goes through the same grouping, paging, windows and analysis as any other. Their alerts carry the label `input=<source>`: a webhook speaks once instead of being renewed every minute, so the incident ends with the source's own "fixed" event, or after a day without news. The endpoint is `POST /api/v2/inputs/<source>`. The ops service listens on the Tailscale address only, and sentry.io, GitHub and Bitbucket Cloud are not in your tailnet: if you let them reach it (Tailscale Funnel or a reverse proxy), expose **only the path `/api/v2/inputs/`**, never the whole port, because the web pages have no login. The service speaks plain HTTP on its port; put TLS in front of it. Each source takes at most 60 requests a minute.
 
 | Source | Setting | In the other system | Opens | Closes |
 | --- | --- | --- | --- | --- |
 | Sentry | `INPUT_SENTRY_SECRET` | An internal integration with the webhook URL, the `issue` resource and the integration's client secret as the setting. Pikett checks `Sentry-Hook-Signature` | `created` and `unresolved` issues: `SentryIssue`, P2 for fatal and error, P3 for lower levels | `resolved` and `archived` |
-| GlitchTip | `INPUT_GLITCHTIP_TOKEN` | A webhook alert recipient with the URL `https://<ops-server>:8030/api/v2/inputs/glitchtip?token=<token>`. GlitchTip sends no signature, so the token is in the URL | `GlitchTipIssue`, P2, one per issue link | after a day (GlitchTip never says that an issue is fixed) |
+| GlitchTip | `INPUT_GLITCHTIP_TOKEN` | A webhook alert recipient with the URL `https://<your-public-address>/api/v2/inputs/glitchtip?token=<token>`. GlitchTip sends no signature, so the token is in the URL | `GlitchTipIssue`, P2, one per issue link | after a day (GlitchTip never says that an issue is fixed) |
 | GitHub | `INPUT_GITHUB_SECRET`, `INPUT_CI_BRANCHES` | A webhook with the secret and the event `workflow_run`. Pikett checks `X-Hub-Signature-256` | a failed, timed-out or not started run on a configured branch: `CiRunFailed`, P2, per repository and workflow | a successful run of the same workflow and branch |
 | Bitbucket | `INPUT_BITBUCKET_SECRET` | A webhook with the secret and the event "Build status updated". Pikett checks `X-Hub-Signature` | a `FAILED` status: `CiRunFailed`, P2, per repository and status name | a `SUCCESSFUL` status of the same name (Bitbucket names no branch, so every branch counts) |
 | Coolify | `COOLIFY_DEPLOY_ALERTS=true` | nothing: Pikett reads the deployments from the Coolify API | the latest production deployment of an application failed in the last day: `CoolifyDeployFailed`, P2 | the next deployment that finished |
 
-A request with a wrong or missing signature or token is answered with 401 and opens nothing; a source whose secret is not set answers 404. Test a source with a sample payload from its documentation and the signature your tool computes (`openssl dgst -sha256 -hmac <secret> < body.json`).
+The secrets of the sources, `WEB_WRITE_TOKEN` and the other tokens must all differ. A request with a wrong or missing signature or token is answered with 401 and opens nothing; a source whose secret is not set answers 404. Test a source with a sample payload from its documentation and the signature your tool computes (`openssl dgst -sha256 -hmac <secret> < body.json`).
 
 ### SLOs instead of fixed thresholds
 
@@ -195,3 +195,12 @@ Removing the software does not remove the access you created for it:
 - **Tailscale:** remove the ops server and the agents' machines, the tags and the rules from the tailnet policy, and any auth key that is still unused.
 - **ntfy:** stop using the topics; with a token, revoke it. **Heartbeat monitor:** delete the check.
 - **Your Git host and CI:** the read-only deploy key of the ops server (SSH URL only), the SSH key of the pipeline, and the pipeline variables that call `ops-deploy`.
+
+
+### Maintenance windows
+
+`/pikett silence host=app-1 2h kernel update` in Slack, or the page `/silences`. A window needs one matcher that names what it is about (`host`, `service.name`, `alertname`, `app` or `container`), lasts one minute to 14 days, and holds back the matching alerts: they open their incident but post no thread, page nobody and send no reminder; if they still fire when it ends, everyone is told then. The page has no login, so it writes only when `WEB_WRITE_TOKEN` is set (the forms ask for it) and announces every window it makes or ends in the ops channel; Slack windows need a user on `SLACK_ALLOWED_USERS`. Pikett opens windows itself while `apt_security` or a reboot runs on a server (`host=<server>`, all alerts of that server, P1 included, for at most 35 or 20 minutes, ending a few minutes after the result) and, unless `DEPLOY_WINDOWS=false`, while Coolify deploys an application (`service.name=<name>` and `app=<uuid>`; this assumes the Coolify application name is the `service.name` of your metrics).
+
+### The call channel of the escalation chain
+
+`ESCALATION` steps with `"channel": "call"` post one JSON object (the phone number, the name, a message with the severity, the title and the summary of the alert, the incident link) to `CALL_WEBHOOK_URL` with a bearer token. That is personal data and the text of an alert (which can come from error trackers and contain user data): it goes unmasked to your bridge and from there to your phone or SMS provider, so choose the bridge and the provider on that basis. The URL must be https unless it stays on this machine or network (`localhost` or a single-label host name such as a compose service).

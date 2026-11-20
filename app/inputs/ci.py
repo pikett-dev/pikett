@@ -14,8 +14,9 @@ from typing import Any
 
 from pydantic import SecretStr
 
+from app.i18n import Locale
 from app.incidents.schemas import AlertIn
-from app.inputs import INPUT_LABEL, InputError, alert, clip, signature_ok
+from app.inputs import INPUT_LABEL, InputError, alert, clip, english, signature_ok
 
 FAILED = {"failure", "timed_out", "startup_failure"}
 
@@ -34,9 +35,10 @@ def _labels(source: str, repo: str, workflow: str, branch: str = "") -> dict[str
 class GitHubInput:
     name = "github"
 
-    def __init__(self, secret: SecretStr, branches: Sequence[str] = ()) -> None:
+    def __init__(self, secret: SecretStr, branches: Sequence[str] = (), locale: Locale | None = None) -> None:
         self._secret = secret
         self._branches = set(branches)
+        self._locale = locale or english()
 
     def verify(self, body: bytes, headers: Mapping[str, str], query: Mapping[str, str]) -> bool:
         return signature_ok(self._secret.get_secret_value(), body, headers.get("x-hub-signature-256", ""))
@@ -56,7 +58,13 @@ class GitHubInput:
         if conclusion not in FAILED | {"success"}:
             return []  # cancelled, skipped ...: neither a failure nor a fix
         link = clip(run.get("html_url"), 500)
-        annotations = {"summary": f"{workflow} failed on {branch or 'a branch'} in {repo}", "link": link}
+        summary = self._locale.t(
+            "input.ci.github_summary",
+            workflow=workflow,
+            branch=branch or self._locale.t("input.ci.a_branch"),
+            repo=repo,
+        )
+        annotations = {"summary": summary, "link": link}
         return [
             alert(
                 _labels(self.name, repo, workflow, branch),
@@ -71,8 +79,9 @@ class GitHubInput:
 class BitbucketInput:
     name = "bitbucket"
 
-    def __init__(self, secret: SecretStr) -> None:
+    def __init__(self, secret: SecretStr, locale: Locale | None = None) -> None:
         self._secret = secret
+        self._locale = locale or english()
 
     def verify(self, body: bytes, headers: Mapping[str, str], query: Mapping[str, str]) -> bool:
         return signature_ok(self._secret.get_secret_value(), body, headers.get("x-hub-signature", ""))
@@ -92,7 +101,7 @@ class BitbucketInput:
             raise InputError("the status has no repository or name")
         link = clip(status.get("url"), 500)
         annotations = {
-            "summary": f"{workflow} failed in {repo}",
+            "summary": self._locale.t("input.ci.bitbucket_summary", workflow=workflow, repo=repo),
             "detail": clip(status.get("description")),
             "link": link,
         }

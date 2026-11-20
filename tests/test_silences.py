@@ -1,3 +1,4 @@
+# ruff: noqa: S105, S106  (the tokens here are made up)
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -173,9 +174,12 @@ async def test_after_the_window_an_alert_that_still_fires_is_announced_and_a_p1_
     clock.advance(timedelta(minutes=16))  # the window is over
     await tick(held, firing("AppHostSilent", "P1", host="app-1"))
 
-    # Alice is paged now; the incident is older than 10 minutes and unacknowledged, so Bob is paged with her, as after
-    # the end of a silence from a button.
-    assert len(chat.posted) == 1 and pager.pages == [("Alice", False), ("Bob", True)]
+    # Alice is paged now. The chain counts from this first page: Bob is not paged in the same breath although the
+    # incident is 31 minutes old, but ten minutes later.
+    assert len(chat.posted) == 1 and pager.pages == [("Alice", False)]
+    clock.advance(timedelta(minutes=11))
+    await tick(held, firing("AppHostSilent", "P1", host="app-1"))
+    assert pager.pages == [("Alice", False), ("Alice", False), ("Bob", True)]  # the repeat page, then the second line
 
 
 async def test_an_alert_that_ends_inside_the_window_is_never_announced(held, windows, sessions, chat, pager, clock):
@@ -244,19 +248,19 @@ async def test_only_allowed_users_make_or_end_a_window(commands, windows):
 
 
 @pytest.mark.parametrize(
-    "text_",
+    ("text_", "expected"),
     [
-        "silence host=app-1",
-        "silence 2h",
-        "silence host=app-1 forever",
-        "silence host= 1h",
-        "silence end",
-        "silence end x",
+        ("silence host=app-1", "Use `/pikett silence"),
+        ("silence 2h", "No window made:"),
+        ("silence host=app-1 forever", "No window made:"),
+        ("silence host= 1h", "No window made:"),
+        ("silence end", "Use `/pikett silence"),
+        ("silence end x", "Use `/pikett silence"),
     ],
 )
-async def test_a_bad_silence_command_makes_no_window_and_says_how_to_use_it(commands, windows, text_):
+async def test_a_bad_silence_command_makes_no_window_and_says_how_to_use_it(commands, windows, text_, expected):
     answer = await commands.run("U_ALICE", text_)
-    assert ("Use `/pikett silence" in answer) or answer.startswith("No window made:")
+    assert answer.startswith(expected)
     assert (await windows.listing())[0] == []
 
 
@@ -272,20 +276,37 @@ async def test_without_the_windows_the_command_says_the_service_is_starting():
 
 # --- the web page --------------------------------------------------------------------------------------------------
 
+WEB_TOKEN = "web-token-for-tests-0123456789"
+
 
 @pytest.fixture
-def client(database_url, sessions):
+def chat_web():
+    return FakeChat()
+
+
+@pytest.fixture
+def client(database_url, sessions, chat_web):
+    settings = Settings(
+        database_url=database_url, base_url="http://ops.test", oncall_people=[ALICE, BOB], web_write_token=WEB_TOKEN
+    )
+    with TestClient(create_app(settings, chat=chat_web, pager=FakePager(), clock=Clock(START))) as client:
+        yield client
+
+
+@pytest.fixture
+def read_only_client(database_url, sessions):
     settings = Settings(database_url=database_url, base_url="http://ops.test", oncall_people=[ALICE, BOB])
     with TestClient(create_app(settings, chat=FakeChat(), pager=FakePager(), clock=Clock(START))) as client:
         yield client
 
 
-def post(client, path, data=None, origin="http://testserver"):
+def post(client, path, data=None, origin="http://testserver", token=WEB_TOKEN):
     headers = {"Origin": origin} if origin else {}
-    return client.post(path, data=data or {}, headers=headers, follow_redirects=False)
+    body = {**(data or {}), **({"token": token} if token is not None else {})}
+    return client.post(path, data=body, headers=headers, follow_redirects=False)
 
 
-def test_a_window_is_made_listed_and_ended_on_the_web_page(client):
+def test_a_window_is_made_listed_and_ended_on_the_web_page(client, chat_web):
     form = {"matchers": "host=app-1, service.name=core", "duration": "2h", "comment": "deploy"}
     created = post(client, "/silences", form)
     assert created.status_code == 303
@@ -294,9 +315,38 @@ def test_a_window_is_made_listed_and_ended_on_the_web_page(client):
     assert "<code>host=app-1</code>" in page and "<code>service.name=core</code>" in page and "deploy" in page
     assert post(client, "/silences/1/end").status_code == 303
     assert "No window is active." in client.get("/silences").text
+    # Every window made or ended on a page without a login is announced in the ops channel.
+    notes = [t for t in chat_web.ops if t.startswith(("A maintenance window", "Maintenance window #"))]
+    assert len(notes) == 2
+    assert "made on the web page: #1 holds back `host=app-1` `service.name=core`" in notes[0]
+    assert notes[1] == "Maintenance window #1 was ended on the web page."
 
 
-def test_a_request_that_does_not_come_from_this_site_is_refused(client):
+def test_without_a_token_the_page_does_not_write_at_all(read_only_client):
+    page = read_only_client.get("/silences").text
+
+    assert "set WEB_WRITE_TOKEN" in page and "<form" not in page  # no form to fill in
+    data = {"matchers": "host=app-1", "duration": "1h"}
+    assert post(read_only_client, "/silences", data, token="anything-at-all-0123456789").status_code == 403
+    assert post(read_only_client, "/silences", data, token=None).status_code == 403
+    assert post(read_only_client, "/silences/1/end", token="anything-at-all-0123456789").status_code == 403
+    assert "No window is active." in read_only_client.get("/silences").text
+
+
+@pytest.mark.parametrize("token", [None, "", "wrong-token-for-tests-0123456789", WEB_TOKEN[:-1], WEB_TOKEN + "x"])
+def test_a_wrong_or_missing_token_makes_nothing_and_ends_nothing(client, chat_web, token):
+    data = {"matchers": "host=app-1", "duration": "1h"}
+    assert post(client, "/silences", data, token=token).status_code == 403
+    assert post(client, "/silences", data).status_code == 303  # a window to try to end
+    assert post(client, "/silences/1/end", token=token).status_code == 403
+
+    page = client.get("/silences").text
+    assert "<code>host=app-1</code>" in page  # still active
+    notes = [t for t in chat_web.ops if t.startswith(("A maintenance window", "Maintenance window #"))]
+    assert len(notes) == 1  # only the one that was made with the right token is announced
+
+
+def test_a_request_that_does_not_come_from_this_site_is_refused_even_with_the_token(client):
     data = {"matchers": "host=app-1", "duration": "1h"}
 
     assert post(client, "/silences", data, origin="").status_code == 403  # no Origin header
@@ -305,19 +355,43 @@ def test_a_request_that_does_not_come_from_this_site_is_refused(client):
     assert "No window is active." in client.get("/silences").text  # nothing was made
 
 
+@pytest.mark.parametrize("matchers", ["severity=P1", "input=sentry", "origin=ops", "severity=P1 sli=latency"])
+def test_a_window_must_name_what_it_is_about_so_one_cannot_silence_every_page(client, matchers):
+    response = post(client, "/silences", {"matchers": matchers, "duration": "14d"})
+
+    assert (
+        response.status_code == 400 and "needs one of host, service.name, alertname, app or container" in response.text
+    )
+    assert "No window is active." in client.get("/silences").text
+
+
 def test_a_bad_form_shows_the_reason_and_keeps_what_was_typed(client):
     response = post(client, "/silences", {"matchers": "host", "duration": "forever", "comment": "keep me"})
 
     assert response.status_code == 400
     assert "not a matcher" in response.text and "keep me" in response.text
+    assert WEB_TOKEN not in response.text  # the token is never put back into the page
     assert "No window is active." in client.get("/silences").text
 
 
 def test_ending_an_unknown_window_is_a_404_and_a_huge_body_is_refused(client):
     assert post(client, "/silences/999/end").status_code == 404
+    huge = {"matchers": "host=a", "duration": "1h", "comment": "x" * 20_000}
+    assert post(client, "/silences", huge).status_code == 413
+
+
+def test_the_page_shows_the_name_of_the_person_who_made_a_window_in_slack_and_not_the_slack_id(client):
+    async def make():
+        await client.app.state.windows.create({"host": "app-1"}, timedelta(hours=1), "<@U_ALICE>", "from slack")
+        await client.app.state.windows.create({"host": "app-2"}, timedelta(hours=1), "<@U_UNKNOWN>", "from slack")
+
+    client.portal.call(make)
+
+    page = client.get("/silences").text
+
     assert (
-        post(client, "/silences", {"matchers": "host=a", "duration": "1h", "comment": "x" * 20_000}).status_code == 413
-    )
+        "<td>Alice</td>" in page and "U_ALICE" not in page and "U_UNKNOWN" not in page
+    )  # an unknown id is just "Slack"
 
 
 # --- Pikett opens windows itself -----------------------------------------------------------------------------------
@@ -489,3 +563,48 @@ async def test_a_window_cannot_end_before_it_starts(sessions, windows):
         session.add(window(ends=NOW - timedelta(hours=1), host="app-1"))
         with pytest.raises(Exception, match="check"):
             await session.flush()
+
+
+# --- a window that ends early releases the incidents it held --------------------------------------------------------
+
+
+async def test_ending_a_window_by_hand_lets_the_held_p1_through_at_once(held, windows, sessions, chat, pager, clock):
+    window = await windows.create({"host": "app-1"}, timedelta(days=14), "U_ALICE", "kernel update")
+    await tick(held, firing("AppHostSilent", "P1", host="app-1"))
+    assert chat.posted == [] and pager.pages == []
+
+    assert await windows.end(window.id)
+    clock.advance(timedelta(minutes=1))
+    await tick(held, firing("AppHostSilent", "P1", host="app-1"))
+
+    assert len(chat.posted) == 1 and pager.pages == [("Alice", False)]  # not two weeks later
+
+
+async def test_a_window_that_pikett_closes_early_after_a_runbook_does_not_keep_a_p1_quiet(
+    held, windows, chat, pager, clock
+):
+    await windows.hold("auto:action:a1", {"host": "app-1"}, timedelta(minutes=35), "apt_security runs on app-1")
+    await tick(held, firing("AppHostSilent", "P1", host="app-1"))
+    assert pager.pages == []
+
+    await windows.release("auto:action:a1", timedelta(minutes=3))  # the runbook was done after two minutes
+    clock.advance(timedelta(minutes=4))
+    await tick(held, firing("AppHostSilent", "P1", host="app-1"))
+
+    assert pager.pages == [("Alice", False)]  # at minute 4, not at minute 35
+
+
+async def test_ending_a_window_does_not_touch_a_silence_that_somebody_set_with_a_button(held, windows, sessions, clock):
+    window = await windows.create({"host": "app-1"}, timedelta(hours=1), "U_ALICE")
+    await tick(held, firing("DiskAlmostFull", "P2", host="app-1"))
+    await held.silence(1, "U_ALICE", timedelta(hours=3))  # a longer silence of its own
+
+    await windows.end(window.id)
+
+    [incident] = await incidents(sessions)
+    assert incident.silenced_until == clock() + timedelta(hours=3)
+
+
+def test_a_window_without_a_matcher_that_names_something_cannot_be_made_in_slack_either():
+    with pytest.raises(SilenceError, match="needs one of host"):
+        parse_matchers(["severity=P1"])

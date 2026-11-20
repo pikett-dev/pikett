@@ -12,7 +12,9 @@ import hmac
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
+from app.i18n import Locale
 from app.incidents.schemas import AlertIn
 
 INPUT_LABEL = "input"
@@ -33,6 +35,10 @@ class InputAdapter(Protocol):
     def parse(self, payload: dict[str, Any], headers: Mapping[str, str], now: datetime) -> list[AlertIn]:
         """The alerts of the payload. An event that is no alert (a ping, a build that started) gives none."""
         ...
+
+
+def english() -> Locale:
+    return Locale("en", ZoneInfo("UTC"))
 
 
 def clip(value: object, limit: int = MAX_TEXT) -> str:

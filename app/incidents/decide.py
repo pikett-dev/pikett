@@ -42,6 +42,7 @@ def escalation_step_due(
     *,
     severity: str,
     started_at: datetime,
+    escalation_from: datetime | None = None,
     acked_at: datetime | None,
     silenced_until: datetime | None,
     steps_done: int,
@@ -55,7 +56,7 @@ def escalation_step_due(
         return False
     if steps_done < 1 or steps_done >= len(after):
         return False
-    return now - started_at >= after[steps_done]
+    return now - (escalation_from or started_at) >= after[steps_done]
 
 
 def reminder_due(

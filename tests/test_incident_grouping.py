@@ -222,7 +222,7 @@ def test_every_migration_from_018_on_has_a_down_script_that_removes_its_own_reco
             continue  # the first 17 were written before the way back became a rule
         down = MIGRATIONS / "down" / up.name.replace(".sql", ".down.sql")
         assert down.is_file(), f"{up.name} has no {down.name}"
-        deletes_its_record = ("version = '" + up.name + "'") in down.read_text()  # noqa: S608 (a text check, no query)
+        deletes_its_record = ("'" + up.name + "'") in down.read_text()  # noqa: S608 (a text check, no query)
         assert deletes_its_record
 
 

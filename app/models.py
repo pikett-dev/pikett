@@ -45,6 +45,7 @@ class Incident(Base):
     # Time of the latest page; the incident timeline lists every page.
     paged_at: Mapped[datetime | None] = _ts()
     escalated_at: Mapped[datetime | None] = _ts()
+    escalation_from: Mapped[datetime | None] = _ts()  # when the first page went out: the chain counts from there
     escalation_step: Mapped[int] = mapped_column(Integer, default=0)  # chain steps run (ESCALATION); 1 = the first page
     reminder_count: Mapped[int] = mapped_column(Integer, default=0)
     last_notified_at: Mapped[datetime] = _ts()

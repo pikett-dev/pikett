@@ -20,10 +20,10 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 def parse_quiet(text: str) -> tuple[time, time]:
     match = _RANGE.fullmatch(text.strip())
     if match is None:
-        raise OnCallError("use 22:00-07:00, or off")
+        raise OnCallError("quiet_usage")
     h1, m1, h2, m2 = (int(g) for g in match.groups())
     if h1 > 23 or h2 > 23 or m1 > 59 or m2 > 59 or (h1, m1) == (h2, m2):
-        raise OnCallError("that is not a time range")
+        raise OnCallError("quiet_range")
     return time(h1, m1), time(h2, m2)
 
 
@@ -66,7 +66,7 @@ class OnCallCommands:
             if sub == "quiet":
                 return await self._quiet(words[1:])
         except (OnCallError, SilenceError) as error:
-            return t("command.oncall.refused", reason=str(error))
+            return t("command.oncall.refused", reason=error.text(self._locale))
         return t("command.oncall.usage")
 
     async def _who(self) -> str:
@@ -93,7 +93,7 @@ class OnCallCommands:
 
     async def _swap(self, user_id: str, args: list[str]) -> str:
         if not args:
-            raise OnCallError("who takes over? /pikett oncall swap bob 2d")
+            raise OnCallError("swap_usage")
         name, rest = args[0], args[1:]
         start = self._now()
         if len(rest) >= 2 and rest[-2].lower() == "from" and _DATE.fullmatch(rest[-1]):
@@ -117,7 +117,7 @@ class OnCallCommands:
 
     async def _cancel(self, args: list[str]) -> str:
         if len(args) != 1 or not args[0].isdecimal():
-            raise OnCallError("which cover? /pikett oncall cancel 3")
+            raise OnCallError("cancel_usage")
         done = await self._store.cancel_cover(int(args[0]))
         await self._provider.refresh()
         key = "command.oncall.cancelled" if done else "command.oncall.no_cover"
@@ -125,7 +125,7 @@ class OnCallCommands:
 
     async def _add(self, args: list[str]) -> str:
         if len(args) not in (3, 4):
-            raise OnCallError("/pikett oncall add bob @bob <ntfy-topic> [+436641234567]")
+            raise OnCallError("add_usage")
         mention = _MENTION.fullmatch(args[1])
         person = await self._store.add_person(
             args[0], mention.group(1) if mention else args[1], args[2], self._anchor, args[3] if len(args) == 4 else ""
@@ -135,25 +135,25 @@ class OnCallCommands:
 
     async def _phone(self, args: list[str]) -> str:
         if len(args) not in (1, 2):
-            raise OnCallError("/pikett oncall phone bob +436641234567 (or: phone bob, to clear it)")
+            raise OnCallError("phone_usage")
         number = args[1] if len(args) == 2 else ""
         if not await self._store.set_phone(args[0], number):
-            raise OnCallError(f"{args[0][:40]} is not in the rotation")
+            raise OnCallError("not_in_rotation", name=args[0][:40])
         await self._provider.refresh()
         key = "command.oncall.phone_set" if number else "command.oncall.phone_cleared"
         return self._locale.t(key, name=args[0][:40])  # the number itself is never repeated
 
     async def _remove(self, args: list[str]) -> str:
         if len(args) != 1:
-            raise OnCallError("/pikett oncall remove bob")
+            raise OnCallError("remove_usage")
         if not await self._store.remove_person(args[0]):
-            raise OnCallError(f"{args[0][:40]} is not in the rotation")
+            raise OnCallError("not_in_rotation", name=args[0][:40])
         await self._provider.refresh()
         return self._locale.t("command.oncall.removed", name=args[0][:40])
 
     async def _quiet(self, args: list[str]) -> str:
         if len(args) != 1:
-            raise OnCallError("use 22:00-07:00, or off")
+            raise OnCallError("quiet_usage")
         if args[0].lower() == "off":
             await self._store.set_quiet(None, self._anchor)
             await self._provider.refresh()

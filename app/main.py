@@ -34,6 +34,7 @@ from app.incidents.silences import SilenceService
 from app.inputs.coolify import CoolifyDeployAlerts
 from app.inputs.setup import build_inputs
 from app.jobs import Jobs
+from app.logmask import mask_tokens_in_access_logs
 from app.models import IncidentAnalysis
 from app.notify.base import ChatNotifier, Pager
 from app.notify.call import WebhookCallPager
@@ -72,6 +73,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logging.basicConfig(level=settings.log_level)
+        mask_tokens_in_access_logs()  # a GlitchTip webhook carries its token in the URL
         # httpx logs every request URL at INFO; the heartbeat URL carries a token, so keep that out of the log.
         for noisy in ("httpx", "httpcore"):
             logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -203,6 +205,9 @@ def create_app(
             )
             app.state.action_jobs = action_jobs
             app.state.windows = windows
+            app.state.chat = active_chat
+            write_token = settings.web_write_token
+            app.state.web_write_token = write_token.get_secret_value() if write_token else None
             app.state.inputs = build_inputs(settings)
             app.state.people = OnCallNames(oncall)
             app.state.oncall = oncall
@@ -246,9 +251,13 @@ def create_app(
                 approvals,
                 fix_prs,
                 oncall,
-                *((DeployWindows(changes, windows, locale),) if changes is not None else ()),
                 *(
-                    (CoolifyDeployAlerts(changes, service, sessions, clock),)
+                    (DeployWindows(changes, windows, locale),)
+                    if changes is not None and settings.deploy_windows
+                    else ()
+                ),
+                *(
+                    (CoolifyDeployAlerts(changes, service, sessions, clock, locale),)
                     if changes is not None and settings.coolify_deploy_alerts
                     else ()
                 ),

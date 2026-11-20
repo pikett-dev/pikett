@@ -4,4 +4,5 @@
 DROP TABLE IF EXISTS oncall_override;
 DROP TABLE IF EXISTS oncall_config;
 DROP TABLE IF EXISTS oncall_person;
-DELETE FROM schema_migration WHERE version = '020_oncall.sql';
+-- 021 added a column to oncall_person: it has to run again with 020.
+DELETE FROM schema_migration WHERE version IN ('020_oncall.sql', '021_escalation.sql');

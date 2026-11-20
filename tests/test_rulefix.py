@@ -1,3 +1,4 @@
+import html
 import shutil
 import subprocess
 from datetime import timedelta
@@ -196,7 +197,9 @@ async def test_every_candidate_comes_with_a_ready_diff_that_applies(service, ses
 
     assert "• SlowRoute: for: usually set it to at least 5 min" in text
     assert "Change for `deploy/vmalert/rules.local/apps.yml`" in text and "patch -p1 < change.diff" in text
-    body = text.split("```\n")[1]
+    slack_body = text.split("```\n")[1]
+    assert "&gt;" in slack_body and ">" not in slack_body.replace("&gt;", "")  # Slack reads < and > as markup: entities
+    body = html.unescape(slack_body)  # what a person gets when they copy it out of Slack
     assert body.startswith("--- a/deploy/vmalert/rules.local/apps.yml\n+++ b/deploy/vmalert/rules.local/apps.yml\n")
     assert "-        for: 1m\n+        for: 5m\n" in body
     root = _prepare(tmp_path, (own_rules / "apps.yml").read_text())

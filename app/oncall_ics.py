@@ -47,6 +47,21 @@ def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace(";", r"\;").replace(",", "\\,").replace("\n", "\\n")
 
 
+def _fold(line: str) -> list[str]:
+    """RFC 5545: a line is at most 75 octets; a longer one continues on the next line after one space."""
+    parts: list[str] = []
+    current = ""
+    for char in line:
+        limit = 75 if not parts else 74  # a continuation starts with a space
+        if len((current + char).encode()) > limit:
+            parts.append(current)
+            current = char
+        else:
+            current += char
+    parts.append(current)
+    return [parts[0], *(" " + part for part in parts[1:])]
+
+
 def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
@@ -72,4 +87,4 @@ def build_ics(oncall: OnCall, locale: Locale, now: datetime, *, weeks: int = 12)
             "END:VEVENT",
         ]
     lines.append("END:VCALENDAR")
-    return "\r\n".join(lines) + "\r\n"
+    return "\r\n".join(part for line in lines for part in _fold(line)) + "\r\n"

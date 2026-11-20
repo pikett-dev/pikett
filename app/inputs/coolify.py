@@ -16,8 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.errors import SourceError
 from app.agent.ports import Deployment
+from app.i18n import Locale
 from app.incidents.schemas import AlertIn
-from app.inputs import INPUT_LABEL, alert, clip
+from app.inputs import INPUT_LABEL, alert, clip, english
 from app.models import Incident
 
 log = logging.getLogger(__name__)
@@ -46,7 +47,9 @@ class CoolifyDeployAlerts:
         incidents: Incidents,
         sessions: async_sessionmaker[AsyncSession],
         clock: Callable[[], datetime],
+        locale: Locale | None = None,
     ) -> None:
+        self._locale = locale or english()
         self._source = source
         self._incidents = incidents
         self._sessions = sessions
@@ -63,7 +66,7 @@ class CoolifyDeployAlerts:
         except SourceError as error:
             log.warning("could not read the deployments for the deploy alerts: %s", error)
             return
-        failed = self._failed_now(deployments, now)
+        failed = self._failed_now(deployments, now, self._locale)
         alerts = [alert(_labels(service), {"summary": text}, now=now) for service, text in failed.items()]
         # An application whose latest deployment is fine now (or that Coolify answered nothing for is left alone).
         async with self._sessions() as session:
@@ -74,7 +77,7 @@ class CoolifyDeployAlerts:
             await self._incidents.handle_alerts(alerts)
 
     @staticmethod
-    def _failed_now(deployments: list[Deployment], now: datetime) -> dict[str, str]:
+    def _failed_now(deployments: list[Deployment], now: datetime, locale: Locale) -> dict[str, str]:
         """Application name -> what failed, for every application whose latest production deployment failed."""
         latest: dict[str, Deployment] = {}
         for item in deployments:
@@ -83,7 +86,7 @@ class CoolifyDeployAlerts:
             if item.service not in latest or item.created_at > latest[item.service].created_at:
                 latest[item.service] = item
         return {
-            name: f"Deployment of {name} failed: {clip(item.message, 120) or item.commit[:12]}"
+            name: locale.t("input.coolify.summary", name=name, what=clip(item.message, 120) or item.commit[:12])
             for name, item in latest.items()
             if item.status == "failed" and now - item.created_at <= RECENT
         }

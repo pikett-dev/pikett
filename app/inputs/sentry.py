@@ -11,8 +11,9 @@ from typing import Any
 
 from pydantic import SecretStr
 
+from app.i18n import Locale
 from app.incidents.schemas import AlertIn
-from app.inputs import INPUT_LABEL, InputError, alert, clip, signature_ok
+from app.inputs import INPUT_LABEL, InputError, alert, clip, english, signature_ok
 
 OPENING = {"created", "unresolved"}
 CLOSING = {"resolved", "archived"}
@@ -21,8 +22,9 @@ CLOSING = {"resolved", "archived"}
 class SentryInput:
     name = "sentry"
 
-    def __init__(self, secret: SecretStr) -> None:
+    def __init__(self, secret: SecretStr, locale: Locale | None = None) -> None:
         self._secret = secret
+        self._locale = locale or english()
 
     def verify(self, body: bytes, headers: Mapping[str, str], query: Mapping[str, str]) -> bool:
         return signature_ok(self._secret.get_secret_value(), body, headers.get("sentry-hook-signature", ""))
@@ -50,7 +52,7 @@ class SentryInput:
             "issue": ident,
         }
         annotations = {
-            "summary": clip(issue.get("title")) or f"Sentry issue {ident}",
+            "summary": clip(issue.get("title")) or self._locale.t("input.sentry.summary_default", id=ident),
             "culprit": clip(issue.get("culprit")),
             "link": clip(issue.get("web_url") or issue.get("permalink"), 500),
         }

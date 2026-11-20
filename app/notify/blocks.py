@@ -46,7 +46,7 @@ ANALYZE_DEEP_ACTION = "incident_analyze_deep"  # Opus
 def incident_blocks(locale: Locale, view: IncidentView, *, analyze_button: bool = False) -> list[dict[str, Any]]:
     resolved = view.status == "resolved"
     head = f"{':white_check_mark:' if resolved else _ICON.get(view.severity, '')} *{view.severity} {view.title}*"
-    lines = [view.summary] if view.summary else []
+    lines = [escape(view.summary)] if view.summary else []  # text from Sentry, CI or Coolify can carry mrkdwn
     since = locale.t("slack.incident.since", at=locale.clock(view.started_at))
     if view.resolved_at:
         since += locale.t("slack.incident.resolved_at", at=locale.clock(view.resolved_at))

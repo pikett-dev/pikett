@@ -13,10 +13,11 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Person
+from app.errors import UserError
 from app.i18n import Locale
 from app.models import OnCallConfig, OnCallOverride, OnCallPerson
 from app.oncall import Cover, OnCall
@@ -30,7 +31,7 @@ _TOPIC = re.compile(r"[A-Za-z0-9_-]{8,64}")
 _PHONE = re.compile(r"\+?[0-9]{6,18}")
 
 
-class OnCallError(ValueError):
+class OnCallError(UserError):
     """A change that cannot be made; the message is meant for the person who asked."""
 
 
@@ -87,6 +88,9 @@ class OnCallStore:
                 return False
             if not people:
                 return False
+            for person in people:  # the same rules as /pikett oncall add: a bad entry fails the start, with its name
+                # the topic stays as it is: installs that run today may have short ones
+                self._check(person.name, person.slack_user_id, person.ntfy_topic, person.phone, strict_topic=False)
             for position, person in enumerate(people):
                 session.add(
                     OnCallPerson(
@@ -104,23 +108,30 @@ class OnCallStore:
 
     # ---- writing ----------------------------------------------------------------------------------------
 
-    async def add_person(self, name: str, slack_user_id: str, ntfy_topic: str, anchor: date, phone: str = "") -> Person:
+    @staticmethod
+    def _check(name: str, slack_user_id: str, ntfy_topic: str, phone: str, *, strict_topic: bool = True) -> None:
         if not _NAME.fullmatch(name):
-            raise OnCallError("a name is one word without spaces or markup characters")
+            raise OnCallError("oncall_name")
         if not _SLACK_ID.fullmatch(slack_user_id):
-            raise OnCallError("that is not a Slack user ID (U0123456789)")
-        if not _TOPIC.fullmatch(ntfy_topic):
-            raise OnCallError("an ntfy topic has 8 to 64 letters, digits, - or _")
+            raise OnCallError("oncall_slack_id")
+        if strict_topic and not _TOPIC.fullmatch(ntfy_topic):
+            raise OnCallError("oncall_topic")
         if phone and not _PHONE.fullmatch(phone):
-            raise OnCallError("a phone number is digits with an optional leading + (+436641234567)")
+            raise OnCallError("oncall_phone")
+
+    async def add_person(self, name: str, slack_user_id: str, ntfy_topic: str, anchor: date, phone: str = "") -> Person:
+        self._check(name, slack_user_id, ntfy_topic, phone)
         async with self._sessions() as session, session.begin():
-            clash = await session.scalar(
-                select(OnCallPerson).where(
-                    (OnCallPerson.slack_user_id == slack_user_id) | (func.lower(OnCallPerson.name) == name.lower())
+            clashes = (
+                await session.scalars(
+                    select(OnCallPerson).where(
+                        (OnCallPerson.slack_user_id == slack_user_id) | (func.lower(OnCallPerson.name) == name.lower())
+                    )
                 )
-            )
-            if clash is not None and clash.active:
-                raise OnCallError("that name or Slack user is already in the rotation")
+            ).all()
+            if any(c.active for c in clashes) or len(clashes) > 1:
+                raise OnCallError("oncall_clash")
+            clash = clashes[0] if clashes else None
             if clash is not None:  # somebody who left comes back, at the end of the rotation
                 clash.name, clash.slack_user_id, clash.ntfy_topic, clash.active = name, slack_user_id, ntfy_topic, True
                 clash.phone = phone
@@ -146,7 +157,7 @@ class OnCallStore:
     async def set_phone(self, name: str, phone: str) -> bool:
         """Set or, with an empty string, clear the number the call channel uses. False when nobody has that name."""
         if phone and not _PHONE.fullmatch(phone):
-            raise OnCallError("a phone number is digits with an optional leading + (+436641234567)")
+            raise OnCallError("oncall_phone")
         async with self._sessions() as session, session.begin():
             row = await session.scalar(
                 select(OnCallPerson).where(func.lower(OnCallPerson.name) == name.lower(), OnCallPerson.active.is_(True))
@@ -165,24 +176,40 @@ class OnCallStore:
             if row is None:
                 return False
             row.active = False
+            now = self._clock()
+            # A cover of somebody who left ends with them: it would keep them on first line.
+            await session.execute(
+                delete(OnCallOverride).where(
+                    OnCallOverride.slack_user_id == row.slack_user_id, OnCallOverride.starts_at >= now
+                )
+            )
+            await session.execute(
+                update(OnCallOverride)
+                .where(
+                    OnCallOverride.slack_user_id == row.slack_user_id,
+                    OnCallOverride.starts_at < now,
+                    OnCallOverride.ends_at > now,
+                )
+                .values(ends_at=now)
+            )
         return True
 
     async def cover(self, name: str, starts_at: datetime, ends_at: datetime, author: str) -> Cover:
         """`name` has the first-line duty from `starts_at` to `ends_at`. Covers must not overlap: change or cancel the
         old one first, so it is always clear who is on call."""
         if ends_at <= starts_at or ends_at - starts_at > MAX_COVER:
-            raise OnCallError("a cover lasts from a minute to 60 days")
+            raise OnCallError("cover_range")
         async with self._sessions() as session, session.begin():
             person = await session.scalar(
                 select(OnCallPerson).where(func.lower(OnCallPerson.name) == name.lower(), OnCallPerson.active.is_(True))
             )
             if person is None:
-                raise OnCallError(f"{name[:40]} is not in the rotation")
+                raise OnCallError("not_in_rotation", name=name[:40])
             overlap = await session.scalar(
                 select(OnCallOverride.id).where(OnCallOverride.starts_at < ends_at, OnCallOverride.ends_at > starts_at)
             )
             if overlap is not None:
-                raise OnCallError(f"cover {overlap} overlaps: cancel it first (/pikett oncall cancel {overlap})")
+                raise OnCallError("cover_overlap", id=overlap)
             session.add(
                 OnCallOverride(
                     slack_user_id=person.slack_user_id,

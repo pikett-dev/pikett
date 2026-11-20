@@ -6,7 +6,7 @@ import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import DEFAULT_ESCALATION, EscalationStep, Person
@@ -111,6 +111,10 @@ class IncidentService:
         # the incident is the same whatever order the alerts arrive in).
         ordered = sorted(alerts, key=lambda alert: alert.labels.get("alertname") not in self._suppressions)
         async with self._sessions() as session, session.begin():
+            # All locks of the batch first, in one order: two batches that touch the same hosts in opposite order
+            # would otherwise wait for each other.
+            for key in sorted({self._lock_key(alert.labels) for alert in ordered}):
+                await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
             held = await self._windows.active(session, now) if self._windows is not None else []
             for alert in ordered:
                 if alert.labels.get("alertname") == WATCHDOG:
@@ -137,7 +141,7 @@ class IncidentService:
         window = silences.active_until(held, incident.labels, now)
         if window is not None and (incident.silenced_until is None or incident.silenced_until < window.ends_at):
             incident.silenced_until = window.ends_at
-            self._event(session, incident, now, "silenced", f"maintenance window #{window.id}")
+            self._event(session, incident, now, "silenced", self._locale.t("incident.detail.window", id=window.id))
 
     async def _hold_renewed(self, session: AsyncSession, alert: AlertIn, held: list[Silence], now: datetime) -> None:
         """A renewal of an alert of an open incident: a window made after the incident opened still applies."""
@@ -151,14 +155,20 @@ class IncidentService:
         if incident is not None:
             self._hold_back(session, incident, held, now)
 
+    @staticmethod
+    def _lock_key(labels: Mapping[str, str]) -> str:
+        host = grouping.host_of(labels) if grouping.groupable(labels, PIPELINE_ALERT) else None
+        return f"incident:{host or fingerprint(dict(labels))}"
+
     async def _apply_alert(self, session: AsyncSession, alert: AlertIn, now: datetime) -> tuple[Incident | None, bool]:
         """Apply one alert. Returns the incident to deliver (None: nothing to tell anyone) and whether its chat
         message has to be redrawn because the set of alerts or the severity changed."""
         fp = fingerprint(alert.labels)
         name = alert.labels.get("alertname") or self._locale.t("incident.unnamed")
         host = grouping.host_of(alert.labels) if grouping.groupable(alert.labels, PIPELINE_ALERT) else None
-        # Two requests for one host (or one alert) must not both open an incident: serialize on the host.
-        await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"incident:{host or fp}"))))
+        # Two requests for one host (or one alert) must not both open an incident: serialize on the host. The lock is
+        # taken for the whole batch in handle_alerts already; taking it again in the same transaction is free.
+        await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(self._lock_key(alert.labels)))))
         row = await session.scalar(
             select(IncidentAlert)
             .join(Incident, Incident.id == IncidentAlert.incident_id)
@@ -195,7 +205,9 @@ class IncidentService:
         if host is not None:
             placement = await self._place(session, name, host, now)
             if placement is not None:
-                return await self._join(session, placement, alert, fp, name, severity, now)
+                joined = await self._join(session, placement, alert, fp, name, severity, now)
+                if joined is not None:
+                    return joined
 
         title = alert.labels.get("alertname", self._locale.t("incident.unnamed"))
         incident = Incident(
@@ -264,15 +276,20 @@ class IncidentService:
         row.severity = severity
         incident.status, incident.resolved_at, incident.resolution_posted_at = "open", None, None
         incident.last_seen_at, incident.severity = now, severity
-        # The steps of the escalation chain whose time has passed are not run again in a burst: the person on call is
-        # paged again (the page repeat), and the chain goes on with the steps that are still ahead.
-        elapsed = now - incident.started_at
-        passed = sum(after <= elapsed for after in self._after)
-        incident.escalation_step = max(incident.escalation_step, passed)
+        # It fires again: nobody has taken it over yet (an earlier acknowledgement was for the earlier run), the person
+        # on call is paged again and the escalation chain starts over from that page.
+        self._fresh_paging(incident)
         if row.fingerprint == incident.fingerprint:
             incident.annotations = alert.annotations
         self._event(session, incident, now, "reopened", row.alertname)
         return incident
+
+    @staticmethod
+    def _fresh_paging(incident: Incident) -> None:
+        """Paging state of an incident that needs everybody's attention again."""
+        incident.acked_by = incident.acked_at = incident.paged_at = incident.escalated_at = None
+        incident.silenced_until = None
+        incident.escalation_step, incident.escalation_from, incident.reminder_count = 0, None, 0
 
     async def _place(self, session: AsyncSession, name: str, host: str, now: datetime) -> grouping.Placement | None:
         found = (
@@ -299,13 +316,20 @@ class IncidentService:
         name: str,
         severity: str,
         now: datetime,
-    ) -> tuple[Incident | None, bool]:
-        incident = await session.get(Incident, placement.incident_id)
-        if incident is None:  # deleted between the query and now: open a fresh incident next round
-            return None, False
+    ) -> tuple[Incident | None, bool] | None:
+        """Add the alert to the incident it was placed in; None when that incident is gone or no longer open (the
+        stale cleanup may have closed it meanwhile): the caller then opens a new incident."""
+        incident = await session.get(Incident, placement.incident_id, with_for_update=True)
+        if incident is None or incident.status != "open":
+            return None
         session.add(self._alert_row(incident.id, alert, fp, name, severity, now, absorbed=placement.absorbed))
         incident.last_seen_at = now
-        incident.severity = grouping.worst(incident.severity, severity)  # a P1 in a P2 incident pages (see `_page`)
+        worse = grouping.worst(incident.severity, severity)
+        if worse != incident.severity:
+            # A more severe alert joined: even an incident somebody has taken over needs attention again.
+            incident.severity = worse
+            if worse == "P1":
+                self._fresh_paging(incident)
         self._event(session, incident, now, "alert_added", name)
         return incident, True
 
@@ -418,6 +442,7 @@ class IncidentService:
             log.error("paging for incident %s failed, retrying on the next tick", incident.id)
             return
         incident.escalation_step = max(incident.escalation_step, 1)
+        incident.escalation_from = incident.escalation_from or now  # the chain counts from the first page
         # paged_at is the time of the latest page; the timeline keeps every one.
         incident.paged_at = now
         self._event(session, incident, now, "repaged" if repeat else "paged", ", ".join(p.name for p in reached))
@@ -456,6 +481,7 @@ class IncidentService:
     async def _announce_resolution(
         self, session: AsyncSession, incident: Incident, view: IncidentView, now: datetime
     ) -> None:
+        await session.refresh(incident)  # a refire may have reopened it since it was read
         if incident.status != "resolved" or incident.resolution_posted_at is not None:
             return
         if incident.slack_ts is not None and incident.slack_channel is not None:
@@ -469,7 +495,12 @@ class IncidentService:
             except Exception:
                 log.exception("posting resolution of incident %s failed", incident.id)
                 return
-        incident.resolution_posted_at = now
+        # Only while it is still resolved: an incident that was reopened during the post is not "announced".
+        await session.execute(
+            update(Incident)
+            .where(Incident.id == incident.id, Incident.status == "resolved")
+            .values(resolution_posted_at=now)
+        )
         await session.commit()
 
     async def _pipeline_silent(self, now: datetime) -> bool:
@@ -513,8 +544,12 @@ class IncidentService:
                     .with_for_update(of=IncidentAlert)
                 )
             ).all()
+            for key in sorted({self._lock_key(row.labels) for row, _ in stale}):
+                await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
             for row, incident in stale:
-                why = "no news for a day" if INPUT_LABEL in row.labels else "no longer reported by vmalert"
+                why = self._locale.t(
+                    "incident.detail.no_news" if INPUT_LABEL in row.labels else "incident.detail.vmalert_gone"
+                )
                 done, _ = await self._resolve_alert(session, incident, row, now, why)
                 if done is not None and done.status == "resolved":
                     closed.append(done.id)
@@ -562,7 +597,13 @@ class IncidentService:
         return reached
 
     async def _escalate(
-        self, session: AsyncSession, incident: Incident, view: IncidentView, channel: str, ts: str, now: datetime
+        self,
+        session: AsyncSession,
+        incident: Incident,
+        view: IncidentView,
+        channel: str | None,
+        ts: str | None,
+        now: datetime,
     ) -> None:
         """Run the next step of the chain. Nobody to page (a team of one has no second line): the step is skipped.
         Nobody reached: the step is retried on the next tick."""
@@ -589,6 +630,8 @@ class IncidentService:
             text = self._locale.t("incident.escalated_call", names=mentions)
         else:
             text = self._locale.t("incident.escalated", id=reached[0].slack_user_id)
+        if channel is None or ts is None:
+            return  # no thread to tell: the page itself has gone out
         try:
             await self._chat.reply(channel, ts, text)
         except Exception:
@@ -599,14 +642,13 @@ class IncidentService:
             incident = await session.get(Incident, incident_id)
             if incident is None or incident.status != "open":
                 return
-            channel, ts = incident.slack_channel, incident.slack_ts
-            if channel is None or ts is None:
-                return
+            channel, ts = incident.slack_channel, incident.slack_ts  # None while the post to chat keeps failing
             view = self._view(incident, now)
 
             if decide.escalation_step_due(
                 severity=incident.severity,
                 started_at=incident.started_at,
+                escalation_from=incident.escalation_from,
                 acked_at=incident.acked_at,
                 silenced_until=incident.silenced_until,
                 steps_done=incident.escalation_step,
@@ -614,13 +656,17 @@ class IncidentService:
                 now=now,
             ):
                 await self._escalate(session, incident, view, channel, ts, now)
-            elif decide.reminder_due(
-                severity=incident.severity,
-                reminder_count=incident.reminder_count,
-                last_notified_at=incident.last_notified_at,
-                silenced_until=incident.silenced_until,
-                quiet=self._oncall.is_quiet(now),
-                now=now,
+            elif (
+                channel is not None
+                and ts is not None
+                and decide.reminder_due(
+                    severity=incident.severity,
+                    reminder_count=incident.reminder_count,
+                    last_notified_at=incident.last_notified_at,
+                    silenced_until=incident.silenced_until,
+                    quiet=self._oncall.is_quiet(now),
+                    now=now,
+                )
             ):
                 try:
                     await self._chat.reply(

@@ -180,6 +180,16 @@ def test_the_calendar_file_is_valid_names_only_and_stable():
     assert build_ics(oncall, EN, now, weeks=2) == ics  # the same input gives the same UIDs
 
 
+def test_a_name_with_special_characters_is_escaped_in_the_calendar_file():
+    person = Person(name="Zoë, Jr.; \\ Müller", slack_user_id="U0ZOE0001", ntfy_topic="topic-zoe")
+    oncall = OnCall([person], ANCHOR, EN)
+
+    ics = build_ics(oncall, EN, at(2026, 10, 19, 12), weeks=1)
+
+    assert "SUMMARY:On call: Zoë\\, Jr.\\; \\\\ Müller" in ics
+    assert "\r\n" in ics and ics.count("\n") == ics.count("\r\n")  # the name cannot add a line
+
+
 # --- the store -----------------------------------------------------------------------------------------------------
 
 

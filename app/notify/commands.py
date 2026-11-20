@@ -54,7 +54,7 @@ class Commands:
             matchers = parse_matchers(matcher_words)
             duration = parse_duration(rest[0])
         except SilenceError as error:
-            return t("command.silence.invalid", reason=str(error))
+            return t("command.silence.invalid", reason=error.text(self._locale))
         window = await self.windows.create(matchers, duration, f"<@{user_id}>", " ".join(rest[1:]))
         return t("command.silence.created", id=window.id, at=self._locale.clock(window.ends_at), what=_show(matchers))
 

@@ -25,6 +25,8 @@ from tests.fakes import ALICE, BOB, START, Clock, FakeChat, FakePager
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 SECRET = "s3cret-for-tests-0123456789"
 TOKEN = "tok3n-for-tests-0123456789"
+GITHUB_SECRET = "github-secret-for-tests-0123456789"
+BITBUCKET_SECRET = "bitbucket-secret-for-tests-0123456789"
 
 
 def sign(body: bytes, secret: str = SECRET, prefix: str = "") -> str:
@@ -214,8 +216,8 @@ def client(database_url, sessions):
         oncall_people=[ALICE, BOB],
         input_sentry_secret=SECRET,
         input_glitchtip_token=TOKEN,
-        input_github_secret=SECRET,
-        input_bitbucket_secret=SECRET,
+        input_github_secret=GITHUB_SECRET,
+        input_bitbucket_secret=BITBUCKET_SECRET,
     )
     with TestClient(create_app(settings, chat=FakeChat(), pager=FakePager(), clock=Clock(START))) as client:
         yield client
@@ -315,7 +317,7 @@ def test_a_failed_github_run_opens_an_incident_and_a_green_one_closes_it(client)
         payload = github_run(conclusion)
         headers = {
             "x-github-event": "workflow_run",
-            "x-hub-signature-256": sign(json.dumps(payload).encode(), prefix="sha256="),
+            "x-hub-signature-256": sign(json.dumps(payload).encode(), GITHUB_SECRET, prefix="sha256="),
         }
         return post(client, "github", payload, headers)
 
@@ -331,9 +333,9 @@ def test_bitbucket_statuses_are_signed_with_x_hub_signature(client):
     event = {"x-event-key": "repo:commit_status_updated"}
 
     assert post(client, "bitbucket", payload, {**event, "x-hub-signature": "sha256=00"}).status_code == 401
-    assert post(client, "bitbucket", payload, {**event, "x-hub-signature": sign(body, prefix="sha256=")}).json() == {
-        "alerts": 1
-    }
+    assert post(
+        client, "bitbucket", payload, {**event, "x-hub-signature": sign(body, BITBUCKET_SECRET, prefix="sha256=")}
+    ).json() == {"alerts": 1}
     assert incidents_of(client)[0].labels["repo"] == "acme/api"
 
 

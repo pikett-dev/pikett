@@ -3,6 +3,7 @@ import re
 from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
@@ -99,6 +100,11 @@ class Settings(BaseSettings):
     # An unacknowledged P1 is paged again after this many minutes (0: page once, at most one day).
     page_repeat_minutes: int = Field(5, ge=0, le=1440)
 
+    # The web UI has no login, so its writing routes (maintenance windows on /silences) stay off until this token is
+    # set; the forms then ask for it. Windows from Slack need no token: the Slack allow-list applies there.
+    web_write_token: SecretStr | None = None
+    # Maintenance windows that Pikett opens itself while Coolify deploys an application (needs COOLIFY_URL).
+    deploy_windows: bool = True
     # More ways to open an incident (app/inputs). A source is off until its secret is set: its webhook is
     # POST /api/v2/inputs/<source>. Sentry (the client secret of an internal integration) and GitHub and Bitbucket
     # (the webhook secret) sign the body; GlitchTip has no signature, so its token goes into the URL (?token=...).
@@ -252,6 +258,23 @@ class Settings(BaseSettings):
             secret = getattr(self, f"input_{name}")
             if secret is not None and len(secret.get_secret_value()) < MIN_INPUT_SECRET:
                 raise ValueError(f"input_{name} needs at least {MIN_INPUT_SECRET} characters")
+        others = [t.get_secret_value() for t in (*self.runner_tokens.values(), *self.host_report_tokens.values())]
+        if self.alert_token is not None:
+            others.append(self.alert_token.get_secret_value())
+        secrets = [
+            s.get_secret_value()
+            for s in (
+                self.input_sentry_secret, self.input_glitchtip_token, self.input_github_secret,
+                self.input_bitbucket_secret, self.web_write_token,
+            )
+            if s is not None
+        ]  # fmt: skip
+        if len(set(secrets)) != len(secrets) or set(secrets) & set(others):
+            raise ValueError(
+                "webhook secrets and web_write_token must differ from each other and from the other tokens"
+            )
+        if self.web_write_token is not None and len(self.web_write_token.get_secret_value()) < MIN_INPUT_SECRET:
+            raise ValueError(f"web_write_token needs at least {MIN_INPUT_SECRET} characters")
         if self.coolify_deploy_alerts and not (self.coolify_url and self.coolify_token):
             raise ValueError("coolify_deploy_alerts needs coolify_url and coolify_token")
         steps = self.escalation
@@ -263,8 +286,13 @@ class Settings(BaseSettings):
             raise ValueError("escalation: every step comes later than the one before")
         if any(step.channel == "call" for step in steps) and not self.call_webhook_url:
             raise ValueError("escalation: a step uses the call channel, set call_webhook_url")
-        if self.call_webhook_url and not self.call_webhook_url.startswith(("http://", "https://")):
-            raise ValueError("call_webhook_url must be an http(s) URL")
+        if self.call_webhook_url:
+            parts = urlsplit(self.call_webhook_url)
+            local = parts.hostname in (None, "localhost", "127.0.0.1", "::1") or "." not in (parts.hostname or ".")
+            if parts.scheme not in ("http", "https") or (parts.scheme == "http" and not local):
+                raise ValueError(
+                    "call_webhook_url must be an https URL (http only for localhost or a single-label host name)"
+                )
         if len({self.agent_model, self.agent_deep_model, self.agent_fallback_model}) != 3:
             raise ValueError("agent_model, agent_deep_model and agent_fallback_model must differ: they are three tiers")
         return self
