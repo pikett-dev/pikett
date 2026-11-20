@@ -96,3 +96,57 @@ def test_without_a_rule_source_or_when_it_knows_nothing_the_page_names_the_alert
     for page in (without, unknown):
         assert "<th>Rule</th><td>AppServerSilent</td>" in page
         assert "http://vmalert/rule" not in page and 'class="expr"' not in page
+
+
+# --- names instead of Slack user ids on the incident page ---------------------------------------------------------
+
+
+def test_the_incident_page_shows_names_for_acknowledge_and_timeline_and_the_id_for_an_unknown_user(client) -> None:
+    from datetime import timedelta
+
+    service = client.app.state.service
+    assert client.portal.call(service.acknowledge, 1, "U_ALICE")
+    assert client.portal.call(service.silence, 1, "U_STRANGER", timedelta(hours=1))
+
+    page = client.get("/incidents/1").text
+
+    assert "<th>Taken over by</th><td>Alice</td>" in page  # known user: the name
+    assert "U_ALICE" not in page
+    assert "U_STRANGER for 60 min" in page  # unknown user: the id stays, nothing breaks
+
+
+def test_an_unknown_user_who_acknowledged_is_shown_by_id(client) -> None:
+    assert client.portal.call(client.app.state.service.acknowledge, 1, "U_STRANGER")
+
+    assert "<th>Taken over by</th><td>U_STRANGER</td>" in client.get("/incidents/1").text
+
+
+def test_an_action_approval_on_the_incident_page_shows_the_approvers_name(client) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import ActionJob
+
+    async def add() -> None:
+        now = datetime.now(UTC)
+        async with client.app.state.sessions() as session, session.begin():
+            session.add(
+                ActionJob(
+                    action_id="a1",
+                    runbook="image_prune",
+                    params={},
+                    host="app-1",
+                    status="succeeded",
+                    requested_by="analysis",
+                    created_at=now,
+                    expires_at=now + timedelta(minutes=15),
+                    approved_by="U_BOB",
+                    approved_at=now,
+                    incident_id=1,
+                )  # fmt: skip
+            )
+
+    client.portal.call(add)
+
+    page = client.get("/incidents/1").text
+
+    assert "approved by Bob" in page and "U_BOB" not in page

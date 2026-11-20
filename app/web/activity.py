@@ -134,7 +134,7 @@ async def overview(request: Request) -> HTMLResponse:
                 )
             ).all()
         )
-        recent = await timeline.load(locale, session, now, period="7d", limit=RECENT, people=_people(request))
+        recent = await timeline.load(locale, session, now, period="7d", limit=RECENT, people=people_names(request))
     items = _attention(locale, rows, incidents)
     state, headline, lead = _hero(locale, items, sum(row.state != checks_overview.OFF for row in rows))
     context = {
@@ -198,7 +198,7 @@ async def history(
             status=chosen["status"] or None,
             host=chosen["host"] or None,
             period=chosen["period"],
-            people=_people(request),
+            people=people_names(request),
         )
 
     def link(**changes: str) -> str:
@@ -237,7 +237,7 @@ async def help_page(request: Request) -> HTMLResponse:
     return render(request, "ops_help.html", {"sections": sections})
 
 
-def _people(request: Request) -> dict[str, str]:
+def people_names(request: Request) -> dict[str, str]:
     """Slack user id -> name, for "approved by"."""
     return getattr(request.app.state, "people", {})
 
@@ -268,7 +268,7 @@ async def action_detail(request: Request, job_id: int = Path(ge=1, le=2**63 - 1)
         "book": book,
         "book_title": book.text("title", locale.language) if book else job.runbook,
         "book_description": book.text("description", locale.language) if book else "",
-        "people": _people(request),
+        "people": people_names(request),
         "status": timeline.action_status(job),
     }
     return render(request, "ops_action.html", context)

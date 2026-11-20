@@ -136,5 +136,6 @@ def test_with_an_api_key_the_page_shows_the_analysis_and_the_budget(database_url
         _store_analysis(database_url)
         page = client.get("/incidents/1").text
     assert "AI analysis" in page and "Der Pool ist erschöpft" in page and "Connection is not available" in page
-    assert "Daily budget" in page and "of 5.00 USD" in page and "U_ALICE" in page
-    assert "Rated as helpful by U_BOB" in page
+    assert "Daily budget" in page and "of 5.00 USD" in page
+    assert "Alice" in page and "U_ALICE" not in page  # the Slack user id is shown as the name
+    assert "Rated as helpful by Bob" in page and "U_BOB" not in page

@@ -9,10 +9,20 @@ from app.agent.service import AnalysisService
 from app.models import ActionJob, FixPr, Incident, IncidentAnalysis, IncidentEvent
 from app.rules import RuleSource
 from app.web import activity
+from app.web.activity import people_names
 from app.web.templating import render
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def named(text: str, people: dict[str, str]) -> str:
+    """A timeline detail with the Slack user ids it mentions replaced by names; unknown ids stay as they are."""
+    for user_id, name in people.items():
+        text = text.replace(user_id, name)
+    return text
+
+
 router.include_router(activity.router)
 
 
@@ -62,7 +72,10 @@ async def incident_detail(incident_id: int, request: Request) -> HTMLResponse:
             budget = await agent.budget_status()
         except Exception:  # the incident itself is more important than the budget line
             log.exception("could not read the budget for the incident page")
+    people = people_names(request)
     context = {
+        "people": people,
+        "details": {e.id: named(e.detail, people) for e in events},
         "incident": incident,
         "alertname": alertname,
         "rule": rule,
