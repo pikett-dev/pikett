@@ -22,6 +22,16 @@ It runs in production for two small products, each a handful of applications and
   </picture>
 </p>
 
+What the on-call person sees: the incident thread (the analysis quotes its evidence; the rollback waits for an approval that shows the commit it goes back to) and the incident page. Both pictures use demo data. The thread is drawn from the real message output of the code, not from a chat screenshot.
+
+<p align="center">
+  <img src="docs/assets/screenshot-slack-thread.png" alt="An incident thread with the alert, the analysis with quoted log and metric evidence, and an approval request to redeploy the previous commit, naming the current and the target commit" width="760">
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshot-incident-page.png" alt="The incident page of the same alert: status, who took it over, the alert rule with its expression, the analysis with evidence, and the approved action" width="760">
+</p>
+
 <img src="docs/assets/pikett-mascot.svg" alt="Pikett the marmot, standing on watch with a headlamp" width="140" align="right">
 
 **The name.** *Pikett* is Swiss German for on-call duty, and a *picket* is a sentry. The mascot is an alpine marmot: marmots post a sentry that whistles when danger shows up, and the colony checks. Logo, icon and mascot are in [docs/assets](docs/assets).
