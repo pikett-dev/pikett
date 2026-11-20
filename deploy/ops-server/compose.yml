@@ -168,6 +168,7 @@ services:
       ALERT_TOKEN: ${ALERT_TOKEN:-}
       DATABASE_URL: postgresql+asyncpg://ops:${OPS_DB_PASSWORD}@ops-db:5432/ops
       VMALERT_URL: http://vmalert:8880
+      RULES_DIR: /etc/pikett/rules
       VICTORIA_LOGS_URL: http://victoria-logs:9428
       VICTORIA_METRICS_URL: http://victoria-metrics:8428
       VICTORIA_TRACES_URL: http://victoria-traces:10428
@@ -177,6 +178,13 @@ services:
       - osv-work:/var/lib/pikett/work
       # Optional own runbook catalog: deploy/ops-server/catalog/catalog.json (README, "Runbook catalog").
       - ./catalog:/etc/pikett:ro
+      # The rules vmalert runs, for the weekly review: it attaches a ready diff for rules.local/ to each noisy alert.
+      - type: bind
+        source: ../vmalert/rules.live
+        target: /etc/pikett/rules
+        read_only: true
+        bind:
+          create_host_path: false
 
 # `file:` secrets fail with a clear error when the file is missing; a bind mount would create a directory instead.
 secrets:

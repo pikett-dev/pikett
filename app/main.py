@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
@@ -26,6 +27,7 @@ from app.api import runner as runner_api
 from app.api.limits import BodyLimit
 from app.config import Settings, get_settings
 from app.db import create_engine, create_session_factory, migrate
+from app.incidents.rulefix import RuleFiles
 from app.incidents.service import IncidentService
 from app.incidents.silences import SilenceService
 from app.jobs import Jobs
@@ -256,6 +258,7 @@ def create_app(
                 actions=action_jobs,
                 runner_watch=RunnerWatch(sessions, action_signals, clock, set(settings.runner_tokens), locale=locale),
                 action_steps=action_steps,
+                rules=RuleFiles(Path(settings.rules_dir)) if settings.rules_dir else None,
             )
 
             app.state.service = service

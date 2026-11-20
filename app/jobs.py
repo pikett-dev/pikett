@@ -14,6 +14,7 @@ from app.agent.service import AnalysisService
 from app.i18n import Locale
 from app.incidents.digest import build_digest
 from app.incidents.review import review_lines
+from app.incidents.rulefix import RuleFiles
 from app.incidents.service import IncidentService
 from app.notify.base import ChatNotifier
 from app.schedule import run_if_due
@@ -53,6 +54,7 @@ class Jobs:
         actions: ActionService | None = None,
         runner_watch: RunnerWatch | None = None,
         action_steps: tuple[Tick, ...] = (),
+        rules: RuleFiles | None = None,
     ) -> None:
         self._locale = locale
         self._service = service
@@ -67,6 +69,7 @@ class Jobs:
         self._actions = actions
         self._runner_watch = runner_watch
         self._action_steps = action_steps
+        self._rules = rules
         self._runs = RunLog(sessions, clock)
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -170,7 +173,7 @@ class Jobs:
 
     async def _post_weekly(self, now: datetime) -> None:
         try:  # a failing review must not hold back the security part of the report
-            review = await review_lines(self._locale, self._sessions, now)
+            review = await review_lines(self._locale, self._sessions, now, self._rules)
         except Exception:
             log.exception("could not build the alarm review")
             review = [self._locale.t("jobs.review_failed")]

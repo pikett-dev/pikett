@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.i18n import Locale
 from app.incidents.flapping import SHORT_MEDIAN, for_minutes, runs
 from app.incidents.memory import INTERNAL_ORIGIN
+from app.incidents.rulefix import RuleFiles, current_for, set_for, unified_diff
 from app.incidents.service import PIPELINE_ALERT
 from app.models import ActionJob, Incident, IncidentEvent
 from app.notify.blocks import escape
@@ -36,6 +37,7 @@ class AlarmStat:
     longest: timedelta  # of the incidents that ended
     touched: int  # incidents somebody took over or that had an action
     open: int  # still firing: such an alarm is not a false alarm yet
+    alertname: str = ""  # the rule this alarm comes from, without the host
 
 
 def _name(incident: Incident) -> str:
@@ -85,6 +87,7 @@ async def alarm_stats(sessions: async_sessionmaker[AsyncSession], now: datetime)
         stats.append(
             AlarmStat(
                 name=name,
+                alertname=group[0].labels.get("alertname") or group[0].title,
                 count=len(periods),
                 median=timedelta(seconds=statistics.median(seconds) if seconds else 0),
                 longest=timedelta(seconds=max(seconds, default=0)),
@@ -110,7 +113,32 @@ def _median(locale: Locale, stat: AlarmStat) -> str:
     return locale.t("review.median", n=minutes(stat.median))
 
 
-async def review_lines(locale: Locale, sessions: async_sessionmaker[AsyncSession], now: datetime) -> list[str]:
+MAX_DIFF_CHARS = 3000  # one change in the report; a rule file this long is not worth a wall of text in chat
+MAX_DIFFS_CHARS = 20000
+
+
+def _change(locale: Locale, rules: RuleFiles, stat: AlarmStat, minutes: int) -> list[str]:
+    """The lines under a candidate: a ready diff for `rules.local/` that gives its rule the suggested `for:`."""
+    ref = rules.locate(stat.alertname)
+    if ref is None:
+        return [locale.t("review.diff_no_file", rule=escape(stat.alertname))]
+    waits = current_for(ref.text, stat.alertname)
+    if waits is not None and waits >= minutes:
+        return [locale.t("review.diff_enough", n=round(waits))]
+    changed = set_for(ref.text, stat.alertname, minutes)
+    if changed is None:
+        return [locale.t("review.diff_cannot", rule=escape(stat.alertname))]
+    diff = unified_diff(f"deploy/vmalert/rules.local/{ref.file}", ref.text, changed)
+    if len(diff) > MAX_DIFF_CHARS:
+        return [locale.t("review.diff_cannot", rule=escape(stat.alertname))]
+    fence = "`" * 3
+    return [locale.t("review.diff_head", file=ref.file), f"{fence}\n{diff.replace(fence, chr(39) * 3)}{fence}"]
+
+
+async def review_lines(
+    locale: Locale, sessions: async_sessionmaker[AsyncSession], now: datetime, rules: RuleFiles | None = None
+) -> list[str]:
+    """The weekly alarm review. With the rule files (`rules`), every false-alarm candidate comes with a ready diff."""
     stats = await alarm_stats(sessions, now)
     if not stats:
         return [locale.t("review.none")]
@@ -124,7 +152,25 @@ async def review_lines(locale: Locale, sessions: async_sessionmaker[AsyncSession
     if not found:
         return [*lines, locale.t("review.no_candidates")]
     lines.append(locale.t("review.candidates_head"))
-    return [
-        *lines,
-        *(locale.t("review.candidate_line", name=escape(s.name), text=suggestion(locale, s)) for s in found),
-    ]
+    # One rule, one change: the same alert on two hosts is one rule, and gets the longer of the two suggestions.
+    wanted: dict[str, int] = {}
+    for stat in found:
+        wanted[stat.alertname] = max(wanted.get(stat.alertname, 0), for_minutes(stat.longest))
+    shown: set[str] = set()
+    spent = 0
+    for stat in found:
+        lines.append(locale.t("review.candidate_line", name=escape(stat.name), text=suggestion(locale, stat)))
+        if rules is None or not stat.alertname:
+            continue
+        if stat.alertname in shown:
+            lines.append(locale.t("review.diff_same"))
+            continue
+        shown.add(stat.alertname)
+        change = _change(locale, rules, stat, wanted[stat.alertname])
+        size = sum(len(line) for line in change)
+        if spent + size > MAX_DIFFS_CHARS:
+            lines.append(locale.t("review.diff_more"))
+            continue
+        spent += size
+        lines += change
+    return lines
