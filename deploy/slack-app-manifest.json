@@ -12,6 +12,12 @@
         "command": "/oncall",
         "description": "Who is on call this week and next?",
         "should_escape": false
+      },
+      {
+        "command": "/pikett",
+        "description": "Maintenance windows and more",
+        "usage_hint": "silence host=app-1 2h why | silence list | silence end 3",
+        "should_escape": false
       }
     ]
   },

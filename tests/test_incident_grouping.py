@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.db import migrate
 from app.incidents.schemas import AlertIn
 from app.models import IncidentAlert, IncidentEvent
+from tests.conftest import run_script
 from tests.test_service import firing, incidents, resolved, tick
 
 P1, P2 = "P1", "P2"
@@ -224,27 +224,6 @@ def test_every_migration_from_018_on_has_a_down_script_that_removes_its_own_reco
         assert down.is_file(), f"{up.name} has no {down.name}"
         deletes_its_record = ("version = '" + up.name + "'") in down.read_text()  # noqa: S608 (a text check, no query)
         assert deletes_its_record
-
-
-async def run_script(engine, path: Path) -> None:
-    async with engine.begin() as conn:
-        raw = await conn.get_raw_connection()
-        await raw.driver_connection.execute(path.read_text())
-
-
-@pytest.fixture
-async def own_database(database_url):
-    """An empty database of its own: the shared one is truncated by every test and must keep its schema."""
-    admin = create_async_engine(database_url, isolation_level="AUTOCOMMIT")
-    async with admin.connect() as conn:
-        await conn.execute(text("DROP DATABASE IF EXISTS migration_018"))
-        await conn.execute(text("CREATE DATABASE migration_018"))
-    engine = create_async_engine(database_url.rsplit("/", 1)[0] + "/migration_018")
-    yield engine
-    await engine.dispose()
-    async with admin.connect() as conn:
-        await conn.execute(text("DROP DATABASE IF EXISTS migration_018"))
-    await admin.dispose()
 
 
 async def test_migration_018_gives_every_incident_one_alert_and_can_go_down_and_up_again(own_database):

@@ -1,9 +1,10 @@
 from collections.abc import AsyncIterator, Iterator
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from testcontainers.community.postgres import PostgresContainer
 
 from app.db import create_engine, create_session_factory, migrate
@@ -19,6 +20,8 @@ TABLES = [
     "action_job",
     "action_audit",
     "runner_heartbeat",
+    "incident_alert",
+    "silence",
     "incident",
     "incident_event",
     "job_run",
@@ -91,3 +94,24 @@ def actions(service: IncidentService) -> ButtonActions:
     actions = ButtonActions(["U_ALICE"], EN)
     actions.service = service
     return actions
+
+
+async def run_script(engine, path: Path) -> None:
+    async with engine.begin() as conn:
+        raw = await conn.get_raw_connection()
+        await raw.driver_connection.execute(path.read_text())
+
+
+@pytest.fixture
+async def own_database(database_url):
+    """An empty database of its own: the shared one is truncated by every test and must keep its schema."""
+    admin = create_async_engine(database_url, isolation_level="AUTOCOMMIT")
+    async with admin.connect() as conn:
+        await conn.execute(text("DROP DATABASE IF EXISTS migration_018"))
+        await conn.execute(text("CREATE DATABASE migration_018"))
+    engine = create_async_engine(database_url.rsplit("/", 1)[0] + "/migration_018")
+    yield engine
+    await engine.dispose()
+    async with admin.connect() as conn:
+        await conn.execute(text("DROP DATABASE IF EXISTS migration_018"))
+    await admin.dispose()

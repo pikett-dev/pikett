@@ -30,6 +30,9 @@ _BITBUCKET_API = "https://api.bitbucket.org/2.0/repositories"
 _BITBUCKET_REPO = re.compile(r"bitbucket\.org[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 
 
+_APPLICATION_IN_URL = re.compile(r"/application/([A-Za-z0-9]+)/deployment")
+
+
 def _repo_of(git_repository: str) -> str | None:
     match = _BITBUCKET_REPO.search(git_repository or "")
     return match.group(1) if match else None
@@ -144,6 +147,23 @@ class HttpChanges:
                 )
             )
         return result
+
+    async def running_deployments(self) -> list[tuple[str, str | None]]:
+        """(application name, application UUID) of every deployment Coolify is running right now, previews left out.
+        `GET /api/v1/deployments` lists the running ones (checked in Coolify's OpenAPI file, 2026-11-20); the UUID is
+        the one in `deployment_url`, which is also the `app` label of Pikett's container alerts."""
+        body = await _get_json(
+            self._client, "Coolify", f"{self._coolify}/api/v1/deployments", self._coolify_token.get_secret_value()
+        )
+        if not isinstance(body, list):
+            raise SourceError("Coolify returned an unexpected body")
+        found = []
+        for row in body:
+            if not isinstance(row, dict) or _int(row.get("pull_request_id")) or not row.get("application_name"):
+                continue
+            match = _APPLICATION_IN_URL.search(str(row.get("deployment_url") or ""))
+            found.append((str(row["application_name"]), match.group(1) if match else None))
+        return found
 
     async def application_deployments(self, uuid: str) -> list[Deployment]:
         """The latest deployments of one application by its Coolify UUID, newest first. Raises SourceError."""

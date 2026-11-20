@@ -69,6 +69,21 @@ class IncidentAlert(Base):
     resolved_at: Mapped[datetime | None] = _ts()
 
 
+class Silence(Base):
+    """A maintenance window: alerts whose labels match all matchers are held back. Schema in app/migrations."""
+
+    __tablename__ = "silence"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    matchers: Mapped[dict[str, str]] = mapped_column(JSONB)
+    starts_at: Mapped[datetime] = _ts()
+    ends_at: Mapped[datetime] = _ts()
+    author: Mapped[str] = mapped_column(Text)
+    comment: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(Text, default="user")  # 'user', or 'auto:<cause>'
+    created_at: Mapped[datetime] = _ts()
+
+
 class IncidentEvent(Base):
     __tablename__ = "incident_event"
 

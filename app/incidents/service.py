@@ -11,10 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db import last_run, mark_run
 from app.i18n import Locale
-from app.incidents import decide, flapping, grouping
+from app.incidents import decide, flapping, grouping, silences
 from app.incidents.memory import INTERNAL_ORIGIN, memory_key
 from app.incidents.schemas import AlertIn
-from app.models import Incident, IncidentAlert, IncidentEvent
+from app.models import Incident, IncidentAlert, IncidentEvent, Silence
 from app.notify.base import ChatNotifier, IncidentView, Pager
 from app.oncall import OnCall
 from app.timefmt import minutes
@@ -72,10 +72,12 @@ class IncidentService:
         locale: Locale,
         page_repeat: timedelta,
         suppressions: Mapping[str, tuple[str, ...]] = grouping.DEFAULT_SUPPRESSIONS,
+        windows: silences.SilenceService | None = None,
     ) -> None:
         self._locale = locale
         self._page_repeat = page_repeat
         self._suppressions = suppressions
+        self._windows = windows
         self._sessions = sessions
         self._chat = chat
         self._pager = pager
@@ -97,19 +99,45 @@ class IncidentService:
         # the incident is the same whatever order the alerts arrive in).
         ordered = sorted(alerts, key=lambda alert: alert.labels.get("alertname") not in self._suppressions)
         async with self._sessions() as session, session.begin():
+            held = await self._windows.active(session, now) if self._windows is not None else []
             for alert in ordered:
                 if alert.labels.get("alertname") == WATCHDOG:
                     await mark_run(session, "watchdog", now)
                     continue
                 incident, changed = await self._apply_alert(session, alert, now)
                 if incident is not None:
+                    self._hold_back(session, incident, held, now)
                     touched.append(incident.id)
                     if changed:
                         refresh.add(incident.id)
+                elif held and not alert.is_resolved(now):
+                    await self._hold_renewed(session, alert, held, now)
         for incident_id in touched:
             await self.deliver(incident_id)
             if incident_id in refresh:
                 await self._refresh_by_id(incident_id)
+
+    def _hold_back(self, session: AsyncSession, incident: Incident, held: list[Silence], now: datetime) -> None:
+        """An incident whose lead alert matches an active maintenance window is silenced until the window ends: no
+        thread, no page, no reminder. If it still fires then, `deliver` tells everyone."""
+        if incident.status != "open":
+            return
+        window = silences.active_until(held, incident.labels, now)
+        if window is not None and (incident.silenced_until is None or incident.silenced_until < window.ends_at):
+            incident.silenced_until = window.ends_at
+            self._event(session, incident, now, "silenced", f"maintenance window #{window.id}")
+
+    async def _hold_renewed(self, session: AsyncSession, alert: AlertIn, held: list[Silence], now: datetime) -> None:
+        """A renewal of an alert of an open incident: a window made after the incident opened still applies."""
+        row = await session.scalar(
+            select(IncidentAlert)
+            .join(Incident, Incident.id == IncidentAlert.incident_id)
+            .where(IncidentAlert.fingerprint == fingerprint(alert.labels), Incident.status == "open")
+            .limit(1)
+        )
+        incident = await session.get(Incident, row.incident_id) if row is not None else None
+        if incident is not None:
+            self._hold_back(session, incident, held, now)
 
     async def _apply_alert(self, session: AsyncSession, alert: AlertIn, now: datetime) -> tuple[Incident | None, bool]:
         """Apply one alert. Returns the incident to deliver (None: nothing to tell anyone) and whether its chat
@@ -335,6 +363,8 @@ class IncidentService:
 
     async def _post(self, session: AsyncSession, incident: Incident, view: IncidentView, now: datetime) -> None:
         if incident.slack_ts is not None or incident.status != "open" or incident.severity == "P3":
+            return
+        if decide.is_silenced(incident.silenced_until, now):  # held back by a maintenance window; the tick retries
             return
         try:
             channel, ts = await self._chat.post_incident(view)

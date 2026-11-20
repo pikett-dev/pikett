@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.actions.approvals import RunbookApprovals, runbook_prompt
+from app.actions.deploys import DeployWindows
 from app.actions.fixpr import FixPullRequests, HttpBitbucket, fix_prompt
 from app.actions.reboots import RebootJobs
 from app.actions.service import ActionService
@@ -26,6 +27,7 @@ from app.api.limits import BodyLimit
 from app.config import Settings, get_settings
 from app.db import create_engine, create_session_factory, migrate
 from app.incidents.service import IncidentService
+from app.incidents.silences import SilenceService
 from app.jobs import Jobs
 from app.models import IncidentAnalysis
 from app.notify.base import ChatNotifier, Pager
@@ -35,7 +37,7 @@ from app.oncall import OnCall, utcnow
 from app.rules import VmalertRules
 from app.security.signals import Signals
 from app.security.wiring import build_security
-from app.web import legacy, pages
+from app.web import legacy, pages, silences
 from app.web.templating import STATIC_DIR, build_templates
 from runner.catalog import load_installed_catalog
 from runner.keys import private_key_from_b64
@@ -104,6 +106,8 @@ def create_app(
                 else log_notifier
             )
 
+            windows = SilenceService(sessions, clock)
+            actions.commands.windows = windows
             service = IncidentService(
                 sessions,
                 active_chat,
@@ -114,6 +118,7 @@ def create_app(
                 locale=locale,
                 page_repeat=timedelta(minutes=settings.page_repeat_minutes),
                 suppressions={name: tuple(absorbed) for name, absorbed in settings.alert_suppressions.items()},
+                windows=windows,
             )
             actions.service = service
             analysis: AnalysisService | None = None
@@ -170,8 +175,10 @@ def create_app(
                 set(settings.runner_tokens),
                 settings.runner_applications,
                 locale=locale,
+                windows=windows,
             )
             app.state.action_jobs = action_jobs
+            app.state.windows = windows
             app.state.people = {p.slack_user_id: p.name for p in settings.oncall_people}
             app.state.rules = VmalertRules(client, settings.vmalert_url) if settings.vmalert_url else None
             app.state.runner_tokens = {h: t.get_secret_value() for h, t in settings.runner_tokens.items()}
@@ -212,6 +219,7 @@ def create_app(
                 RebootJobs(actions.reboots, action_jobs, clock),
                 approvals,
                 fix_prs,
+                *((DeployWindows(changes, windows, locale),) if changes is not None else ()),
             )
             jobs = Jobs(
                 service,
@@ -259,5 +267,6 @@ def create_app(
     app.include_router(host_reports.router)
     app.include_router(runner_api.router)
     app.include_router(pages.router)
+    app.include_router(silences.router)
     app.include_router(legacy.router)
     return app

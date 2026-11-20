@@ -23,6 +23,7 @@ from sqlalchemy.orm import aliased
 
 from app.agent.masking import Masker
 from app.i18n import Locale
+from app.incidents.silences import AUTO, SilenceService
 from app.models import ActionAudit, ActionJob, RebootRequest, RunnerHeartbeat
 from runner.catalog import Catalog, CatalogError
 from runner.jobs import format_time, sign_job
@@ -36,6 +37,10 @@ SYSTEM = "system"
 MIN_TIME_TO_RUN = timedelta(minutes=1)  # an approval later than this before the expiry would leave no time to run
 BEFORE_START = ("proposed", "approved", "delivered")
 RESULTS = ("succeeded", "failed", "rejected")
+# Runbooks that make a server noisy on purpose: while one runs, alerts of that server are held back (a maintenance
+# window of `host=<server>`). The window lasts this long at most and ends shortly after the result arrives.
+MAINTENANCE = {"apt_security": timedelta(minutes=35), "reboot_scheduled": timedelta(minutes=20)}
+MAINTENANCE_GRACE = timedelta(minutes=3)
 # How long a red health check after an action may last before it is a P1: a restart or a deploy needs a moment, a
 # reboot a few minutes.
 VERIFY_GRACE = {"health": timedelta(minutes=5), "reboot": timedelta(minutes=10)}
@@ -60,8 +65,10 @@ class ActionService:
         applications: dict[str, dict[str, str]] | None = None,
         *,
         locale: Locale,
+        windows: SilenceService | None = None,
     ) -> None:
         self._locale = locale
+        self._windows = windows
         self.applications = applications or {}  # host -> {Coolify application UUID: name}
         self._sessions = sessions
         self._clock = clock
@@ -220,6 +227,7 @@ class ActionService:
         now = self._clock()
         async with self._sessions() as session, session.begin():
             job = await self._own_job(session, host, action_id)
+            runbook = job.runbook
             if job.status == "running":
                 return  # a retry after a lost answer: the runner may carry on, the job was started in time
             if job.status != "delivered":
@@ -234,6 +242,30 @@ class ActionService:
         await self._touch(host)
         if late:
             raise ActionError("the job has expired")
+        await self._open_window(host, action_id, runbook)
+
+    async def _open_window(self, host: str, action_id: str, runbook: str) -> None:
+        """Hold back the alerts of this server while the runbook runs. A failure here never fails the job."""
+        limit = MAINTENANCE.get(runbook)
+        if self._windows is None or limit is None:
+            return
+        try:
+            await self._windows.hold(
+                f"{AUTO}action:{action_id}",
+                {"host": host},
+                limit,
+                self._locale.t("silence.auto_action", runbook=runbook, host=host),
+            )
+        except Exception:
+            log.exception("could not open the maintenance window of job %s", action_id)
+
+    async def _close_window(self, action_id: str) -> None:
+        if self._windows is None:
+            return
+        try:
+            await self._windows.release(f"{AUTO}action:{action_id}", MAINTENANCE_GRACE)
+        except Exception:
+            log.exception("could not close the maintenance window of job %s", action_id)
 
     async def finished(self, host: str, action_id: str, status: str, summary: str) -> ActionJob:
         """The runner's result: succeeded, failed, or rejected (it refused to run the job)."""
@@ -257,6 +289,7 @@ class ActionService:
                 if request is not None and request.status == "approved":
                     request.status, request.done_at = "done", now
         await self._touch(host)
+        await self._close_window(action_id)
         return job
 
     async def expire(self) -> int:

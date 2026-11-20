@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% set nav = "silences" %}
+{% block title %}{{ t('web.silences.title') }} · {{ BRAND }}{% endblock %}
+{% block content %}
+<h1>{{ t('web.silences.title') }}</h1>
+<p class="muted">{{ t('web.silences.lead') }}</p>
+{% if error %}<p class="P1" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/silences" class="silence-form">
+  <label>{{ t('web.silences.matchers') }}<input name="matchers" value="{{ form.get('matchers', '') }}" placeholder="host=app-1 service.name=core" required autocomplete="off"></label>
+  <label>{{ t('web.silences.duration') }}<input name="duration" value="{{ form.get('duration', '1h') }}" placeholder="30m, 2h, 1d" required size="6" autocomplete="off"></label>
+  <label>{{ t('web.silences.comment') }}<input name="comment" value="{{ form.get('comment', '') }}" maxlength="{{ max_comment }}" autocomplete="off"></label>
+  <button type="submit">{{ t('web.silences.create') }}</button>
+</form>
+
+<h2>{{ t('web.silences.active') }}</h2>
+{% if not active %}<p class="muted">{{ t('web.silences.none_active') }}</p>{% else %}
+<table class="silences">
+  <thead><tr><th>{{ t('web.silences.matchers') }}</th><th>{{ t('web.silences.until') }}</th><th>{{ t('web.silences.by') }}</th><th></th></tr></thead>
+  {% for s in active %}<tr>
+    <td>{% for key, value in s.matchers.items() | sort %}<code>{{ key }}={{ value }}</code> {% endfor %}{% if s.comment %}<div class="muted">{{ s.comment }}</div>{% endif %}</td>
+    <td>{{ s.ends_at | local }}</td>
+    <td>{{ t('web.silences.automatic') if s.source != 'user' else s.author }}</td>
+    <td><form method="post" action="/silences/{{ s.id }}/end"><button type="submit">{{ t('web.silences.end') }}</button></form></td>
+  </tr>{% endfor %}
+</table>
+{% endif %}
+
+{% if ended %}
+<h2>{{ t('web.silences.ended') }}</h2>
+<table class="silences">
+  {% for s in ended %}<tr class="muted">
+    <td>{% for key, value in s.matchers.items() | sort %}<code>{{ key }}={{ value }}</code> {% endfor %}{% if s.comment %}<div>{{ s.comment }}</div>{% endif %}</td>
+    <td>{{ s.ends_at | local }}</td>
+    <td>{{ t('web.silences.automatic') if s.source != 'user' else s.author }}</td>
+  </tr>{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

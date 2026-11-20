@@ -61,6 +61,7 @@ What the on-call person sees: the incident thread (the analysis quotes its evide
 - Accepts alerts in the Alertmanager v2 format (`POST /api/v2/alerts`), so vmalert, Prometheus or anything that speaks that format can feed it.
 - One incident per alert, one Slack thread per incident, with buttons: acknowledge, mute 1 h / 24 h, analyse deeper.
 - P1 pages the person on call through [ntfy](https://ntfy.sh); without an acknowledgement after 10 minutes the second person is paged too. Weekly on-call rotation, `/oncall` in Slack.
+- Maintenance windows hold back the alerts of a server or an app while you work on it: `/pikett silence host=app-1 2h` in Slack or the page `/silences`. Pikett opens them itself while it patches or reboots a server and while Coolify deploys.
 - Reminders in the thread (P1 every 30 min, at most 6; P2 every 4 h, at most 3) and "resolved after X min" on recovery.
 - A watchdog alert proves the alerting pipeline itself works. If Slack or ntfy are down for a moment, notifications are retried on the next tick (30 s). A heartbeat covers the case where the ops server itself dies: a plain `GET` every 5 minutes to [healthchecks.io](https://healthchecks.io) or any other push monitor that runs outside the ops server (an Uptime Kuma push monitor works too).
 - A daily digest (08:00) with the night's patches, backups and security findings, and a weekly report (Monday) with security findings, SSH and CrowdSec, image updates, the Coolify version, the Lynis trend and a review of alarms that look like false alarms.

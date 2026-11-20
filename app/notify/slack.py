@@ -23,6 +23,7 @@ from app.notify.blocks import (
     fallback_text,
     incident_blocks,
 )
+from app.notify.commands import Commands
 from app.security.reboot import ACTION_ID as REBOOT_ACTION
 from app.security.reboot import RebootQuestions
 
@@ -43,6 +44,7 @@ class ButtonActions:
         self.reboots: RebootQuestions | None = None
         self.approvals: RunbookApprovals | None = None
         self.fix_prs: FixPullRequests | None = None
+        self.commands = Commands(allowed_users, locale)
 
     async def handle(self, user_id: str, action_id: str, incident_id: int) -> str | None:
         """Run the action and return an error text for the user, or None on success."""
@@ -61,6 +63,10 @@ class ButtonActions:
         else:
             return self._locale.t("errors.unknown_action")
         return None if done else self._locale.t("errors.incident_closed")
+
+    async def handle_command(self, user_id: str, text: str) -> str:
+        """`/pikett <text>`: the answer for the person who typed it."""
+        return await self.commands.run(user_id, text)
 
     async def handle_reboot(self, user_id: str, value: str) -> str | None:
         """The approval button of a reboot question. Same allowlist as the incident buttons."""
@@ -121,6 +127,7 @@ class SlackNotifier:
         self._oncall_text = oncall_text
         self._with_analysis = with_analysis
         self._app.command("/oncall")(self._on_oncall)
+        self._app.command("/pikett")(self._on_pikett)
         for action_id in ("incident_ack", *_ANALYZE, *_SILENCE):
             self._app.action(action_id)(self._on_button)
         self._app.action(REBOOT_ACTION)(self._on_reboot_button)
@@ -137,6 +144,11 @@ class SlackNotifier:
 
     async def _on_oncall(self, ack: Any) -> None:
         await ack(self._oncall_text())
+
+    async def _on_pikett(self, ack: Any, command: dict[str, Any], respond: Any) -> None:
+        await ack()
+        text = await self._actions.handle_command(str(command.get("user_id", "")), str(command.get("text", "")))
+        await respond(text=text, response_type="ephemeral")
 
     async def _on_button(self, ack: Any, body: dict[str, Any], respond: Any) -> None:
         await ack()
