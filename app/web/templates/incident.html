@@ -59,6 +59,6 @@
 <table>{% for key, value in incident.labels.items() | sort %}<tr><th>{{ key }}</th><td><code>{{ value }}</code></td></tr>{% endfor %}</table>
 <h2>{{ t('web.incident.history') }}</h2>
 <table>
-  {% for e in events %}<tr><th>{{ e.at | local }}</th><td>{{ e.kind }}{% if e.detail %} <span class="muted">{{ details[e.id] }}</span>{% endif %}</td></tr>{% endfor %}
+  {% for e in events %}<tr><th>{{ e.at | local }}</th><td>{{ label('web.incident.event', e.kind) }}{% if e.detail %} <span class="muted">{{ details[e.id] }}</span>{% endif %}</td></tr>{% endfor %}
 </table>
 {% endblock %}

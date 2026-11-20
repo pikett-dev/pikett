@@ -22,6 +22,8 @@ from app.timefmt import minutes
 log = logging.getLogger(__name__)
 
 SEVERITIES = {"P1", "P2", "P3"}
+# The kinds of timeline entries `_event` writes; each has a text `web.incident.event.<kind>` in every language.
+EVENT_KINDS = ("opened", "posted", "paged", "repaged", "escalated", "reminder", "acked", "silenced", "resolved")
 DEFAULT_SEVERITY = "P2"
 
 # vmalert has a rule that always fires. If it stops arriving, the alerting pipeline itself is broken.

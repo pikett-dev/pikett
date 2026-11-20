@@ -150,3 +150,21 @@ def test_an_action_approval_on_the_incident_page_shows_the_approvers_name(client
     page = client.get("/incidents/1").text
 
     assert "approved by Bob" in page and "U_BOB" not in page
+
+
+def test_the_timeline_shows_translated_event_names_and_an_unknown_one_as_it_is(client) -> None:
+    from datetime import UTC, datetime
+
+    from app.models import IncidentEvent
+
+    async def add() -> None:
+        async with client.app.state.sessions() as session, session.begin():
+            session.add(IncidentEvent(incident_id=1, at=datetime.now(UTC), kind="invented_kind", detail=""))
+
+    client.portal.call(add)
+
+    page = client.get("/incidents/1").text
+
+    assert "<td>Alert opened</td>" in page and "<td>Paged <span" in page  # opened and paged by the alert
+    assert "<td>opened" not in page
+    assert "<td>invented_kind</td>" in page  # no text for it: the raw name, nothing breaks

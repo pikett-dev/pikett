@@ -360,3 +360,22 @@ async def test_a_zero_interval_pages_only_once(sessions, chat, pager, clock):
     await tick(service, firing(P1, "P1"))
 
     assert len(pager.pages) == 1
+
+
+def test_every_kind_of_timeline_entry_has_a_text_in_both_languages_and_the_list_is_complete():
+    import json
+    import re
+    from pathlib import Path
+
+    from app.incidents.service import EVENT_KINDS
+
+    root = Path(__file__).resolve().parent.parent / "app"
+    written = set(
+        re.findall(r'self\._event\(\s*session,\s*\w+,\s*\w+,\s*"(\w+)"', (root / "incidents/service.py").read_text())
+    )
+    written |= {"repaged"}  # chosen by a conditional expression: "repaged" if repeat else "paged"
+    assert written <= set(EVENT_KINDS)
+    for language in ("en", "de"):
+        texts = json.loads((root / "i18n/locales" / f"{language}.json").read_text())
+        missing = [kind for kind in EVENT_KINDS if not texts.get(f"web.incident.event.{kind}")]
+        assert not missing, f"{language}: no text for {missing}"
