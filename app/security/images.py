@@ -271,6 +271,9 @@ class ImageUpdatesCheck(CheckBase):
         async with self._sessions() as session, session.begin():
             await save_state(session, COOLIFY_STATE, data, now)
 
+    def enabled(self) -> bool:
+        return bool(self._hosts)
+
     async def weekly_lines(self, now: datetime) -> list[str]:
         async with self._sessions() as session:
             images = await load_state(session, IMAGES_STATE)

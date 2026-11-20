@@ -224,6 +224,9 @@ class OsvCheck(CheckBase):
                 await replace_findings(session, SOURCE, repo, findings, self._clock())
             await self._signals.set(SCAN_FAILED, "P2", scope, None)
 
+    def enabled(self) -> bool:
+        return bool(self._repos) and self._scanner is not None
+
     async def daily_lines(self, now: datetime) -> list[str]:
         if not self._repos or self._scanner is None:
             return [self._locale.t("security.osv.line.disabled")]

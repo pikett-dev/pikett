@@ -33,7 +33,7 @@ BACKUP_MAX_AGE = timedelta(hours=2)  # the backup check runs every 30 minutes; i
 STRIP_DAYS = 14
 STRIP_OK, STRIP_FAILED, STRIP_PARTIAL, STRIP_NONE = "ok", "failed", "partial", "none"
 
-OK, NEW, WARN, PROBLEM, OVERDUE = "ok", "new", "warn", "problem", "overdue"
+OK, NEW, WARN, PROBLEM, OVERDUE, OFF = "ok", "new", "warn", "problem", "overdue", "off"
 _SEVERITY = {OK: 0, NEW: 1, WARN: 2, OVERDUE: 3, PROBLEM: 4}
 _SLACK_EMOJI = re.compile(r":[a-z0-9_+-]+:\s*")
 
@@ -41,7 +41,7 @@ _SLACK_EMOJI = re.compile(r":[a-z0-9_+-]+:\s*")
 @dataclass(frozen=True)
 class CheckRow:
     label: str
-    state: str  # one of OK, NEW, WARN, PROBLEM, OVERDUE
+    state: str  # one of OK, NEW, WARN, PROBLEM, OVERDUE, OFF (not set up: nothing was checked)
     last_run: datetime | None
     cadence: str
     lines: list[str]
@@ -206,7 +206,7 @@ async def build(
         rows.append(
             CheckRow(
                 label=locale.t(f"security.{CHECK_KEYS[name]}.label") if name in CHECK_KEYS else name,
-                state=_worse(state, _line_state(lines)),
+                state=_worse(state, _line_state(lines)) if check.enabled() else OFF,
                 last_run=last,
                 cadence=cadence,
                 lines=[plain(line) for line in lines],

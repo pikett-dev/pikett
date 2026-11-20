@@ -5,6 +5,7 @@
 {%- elif state == 'warn' %}<path d="M10 2.5l8 14H2z"/><path d="M10 8v4M10 14.5v.1"/>
 {%- elif state in ('problem', 'failed') %}<path d="M6.5 2.5h7l4 4v7l-4 4h-7l-4-4v-7z"/><path d="M7.5 7.5l5 5M12.5 7.5l-5 5"/>
 {%- elif state == 'overdue' %}<circle cx="10" cy="10" r="8"/><path d="M10 5.5V10l3 2"/>
+{%- elif state == 'off' %}<circle cx="10" cy="10" r="8"/><path d="M6.5 10h7"/>
 {%- elif state == 'running' %}<path d="M10 2a8 8 0 1 0 8 8"/>
 {%- else %}<circle cx="10" cy="10" r="8" stroke-dasharray="2.5 3"/>{% endif -%}
 </svg>

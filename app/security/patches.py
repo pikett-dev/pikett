@@ -166,6 +166,9 @@ class PatchCheck(CheckBase):
         for listener in self._reboot_listeners:
             await listener(report)
 
+    def enabled(self) -> bool:
+        return bool(self._hosts)
+
     async def daily_lines(self, now: datetime) -> list[str]:
         if not self._hosts:
             return [self._locale.t("security.patch.line.no_hosts")]

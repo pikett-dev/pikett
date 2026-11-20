@@ -109,6 +109,9 @@ class TrivyCheck(CheckBase):
             )
         await self._signals.set(SCAN_FAILED, "P2", scope, signal)
 
+    def enabled(self) -> bool:
+        return bool(self._hosts)
+
     async def daily_lines(self, now: datetime) -> list[str]:
         """Only what is wrong with the scans themselves; the findings are listed by FindingsReport."""
         if not self._hosts:

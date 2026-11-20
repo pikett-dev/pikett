@@ -475,3 +475,54 @@ def test_the_overview_and_the_help_page_explain_the_checks(client):
     assert "Why we use it:" in help_page.text and "https://trivy.dev/" in help_page.text
     assert 'id="TrivyCheck"' in help_page.text
     assert 'href="/ops/help"' in client.get("/ops").text
+
+
+async def test_a_check_that_is_not_set_up_shows_off_never_ok(sessions, service, clock):
+    from app.security.backup import BackupCheck
+    from app.security.osv import OsvCheck
+
+    signals = Signals(sessions, service, clock)
+    checks = [
+        OsvCheck(sessions, signals, clock, ["acme/core"], None, locale=EN),
+        BackupCheck(sessions, signals, clock, None, [], locale=EN),
+    ]
+
+    rows = await overview.build(EN, sessions, clock.now, checks, clock.now)
+
+    assert [row.state for row in rows] == [overview.OFF, overview.OFF]
+    assert "not checked" in rows[0].headline
+    assert "not checked" in rows[1].headline
+
+
+async def test_a_configured_check_without_findings_still_shows_ok(sessions, service, clock):
+    check = Probe()
+
+    row = await _overview(sessions, check, NOW, NOW - timedelta(days=1))
+
+    assert row.state != overview.OFF
+    assert check.enabled()
+
+
+def test_off_is_not_a_problem_on_the_start_page_and_is_not_counted_as_running():
+    from app.web import activity
+
+    row = overview.CheckRow(label="OSV", state=overview.OFF, last_run=None, cadence="", lines=["off"], jobs=[])
+
+    assert activity._attention(EN, [row], []) == []
+    assert activity._hero(EN, [], 0)[2] == "No checks are set up."
+
+
+def test_every_check_that_needs_hosts_reports_itself_as_off_without_them(sessions, clock, service):
+    from app.security.intrusion import CrowdSecCheck, SshLoginCheck
+    from app.security.lynis import LynisCheck
+    from app.security.patches import PatchCheck
+    from app.security.trivy import TrivyCheck
+
+    signals = Signals(sessions, service, clock)
+    assert not LynisCheck(sessions, signals, clock, [], locale=EN).enabled()
+    assert not TrivyCheck(sessions, signals, clock, [], locale=EN).enabled()
+    assert not CrowdSecCheck(sessions, signals, clock, [], locale=EN).enabled()
+    assert not SshLoginCheck(
+        sessions, signals, FakeChat(), clock, [], known_users=[], any_time_users=[], locale=EN
+    ).enabled()
+    assert not PatchCheck(sessions, signals, clock, [], locale=EN, self_rebooting=[]).enabled()

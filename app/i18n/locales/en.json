@@ -389,6 +389,7 @@
   "web.state.problem": "Problem",
   "web.state.failed": "Error",
   "web.state.running": "running",
+  "web.state.off": "off",
   "timeline.kind.job": "Runs",
   "timeline.kind.analysis": "Analyses",
   "timeline.kind.incident": "Alerts",

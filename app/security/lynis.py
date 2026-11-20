@@ -78,6 +78,9 @@ class LynisCheck(CheckBase):
         )
         await self._signals.set(FAILED, "P2", scope, signal)
 
+    def enabled(self) -> bool:
+        return bool(self._hosts)
+
     async def weekly_lines(self, now: datetime) -> list[str]:
         if not self._hosts:
             return [self._locale.t("security.lynis.line.no_hosts")]

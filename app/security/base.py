@@ -47,6 +47,10 @@ class Check(Protocol):
 
     def scheduled(self) -> list[Scheduled]: ...
 
+    def enabled(self) -> bool:
+        """False when the check is not set up (no hosts, no token): the overview shows "off", not "OK"."""
+        ...
+
     async def on_report(self, report: HostReport) -> None:
         """Evaluate a report of one of this check's kinds right after it was stored."""
         ...
@@ -74,6 +78,9 @@ class CheckBase:
 
     def scheduled(self) -> list[Scheduled]:
         return []
+
+    def enabled(self) -> bool:
+        return True
 
     async def on_report(self, report: HostReport) -> None:
         return None

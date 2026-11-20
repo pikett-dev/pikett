@@ -136,7 +136,7 @@ async def overview(request: Request) -> HTMLResponse:
         )
         recent = await timeline.load(locale, session, now, period="7d", limit=RECENT, people=_people(request))
     items = _attention(locale, rows, incidents)
-    state, headline, lead = _hero(locale, items, len(rows))
+    state, headline, lead = _hero(locale, items, sum(row.state != checks_overview.OFF for row in rows))
     context = {
         "hero_state": state,
         "headline": headline,

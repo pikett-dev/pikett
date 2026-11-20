@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 No schema changes. New optional setting `PAGE_REPEAT_MINUTES` (default 5).
 
 - **Fix: the incident page fits a phone.** At 390 px the analysis table ran off the right edge because evidence lines (`<code>`), URLs and label values do not break. Table cells now wrap long text.
+- **Fix: checks that are not set up show "off" instead of a green "OK".** A check without servers, repos or a token (OSV, Backup, Trivy, Patch window, Lynis, CrowdSec, SSH logins, Image updates) checked nothing but showed "OK". The overview now shows a neutral "off" badge with the line that says what is missing. "Off" does not count as a problem and is not counted as a running check.
 - **Change: an unacknowledged P1 is paged again.** A P1 used to send exactly one push; with a one-person rotation that was the only wake-up call. After an upgrade the person on call gets a push at least every `PAGE_REPEAT_MINUTES` (default 5) until someone acknowledges or the incident resolves; a silence pauses it, `PAGE_REPEAT_MINUTES=0` restores the single page. `paged_at` now holds the latest page. Every page is an entry in the incident timeline (`paged`, then `repaged`).
 
 ## 0.6.5 - 2026-11-18

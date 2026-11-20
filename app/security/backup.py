@@ -204,6 +204,9 @@ class BackupCheck(CheckBase):
         async with self._sessions() as session, session.begin():
             await save_state(session, STATE, state, now)
 
+    def enabled(self) -> bool:
+        return self._source is not None and bool(self._databases)
+
     async def daily_lines(self, now: datetime) -> list[str]:
         if self._source is None or not self._databases:
             return [self._locale.t("security.backup.line.disabled")]

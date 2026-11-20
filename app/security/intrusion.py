@@ -192,6 +192,9 @@ class SshLoginCheck(CheckBase):
         self._any_time = set(any_time_users)
         self._known_keys = tuple(known_keys)
 
+    def enabled(self) -> bool:
+        return bool(self._hosts)
+
     def report_kinds(self) -> list[ReportKind]:
         return [ReportKind(SSH, self._hosts, REPORT_EVERY)]
 
@@ -313,6 +316,9 @@ class CrowdSecCheck(CheckBase):
                 labels=scope, summary=self._locale.t("security.crowdsec.failed", host=report.host, error=error)
             )
         await self._signals.set(CROWDSEC_DOWN, "P2", scope, signal)
+
+    def enabled(self) -> bool:
+        return bool(self._hosts)
 
     async def weekly_lines(self, now: datetime) -> list[str]:
         if not self._hosts:
