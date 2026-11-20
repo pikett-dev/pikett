@@ -42,3 +42,4 @@ deploy/vmalert.stage.*/
 
 # Logs
 *.log
+deploy/vmalert/slo.yml

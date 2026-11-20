@@ -16,6 +16,8 @@ eval "$(sed -n '/^# --- rules:/,/^# --- end rules ---/p' ops-deploy.sh)"  # eval
 merged="$(mktemp -d)"
 cp ../vmalert/rules/*.yml "$merged"/
 ! compgen -G '../vmalert/rules.local/*.yml' >/dev/null || cp ../vmalert/rules.local/*.yml "$merged"/
+# An slo.yml next to the rules becomes burn-rate rules (app/slo.py); a generated rules.local/slo.yml is replaced.
+[ ! -f ../vmalert/slo.yml ] || (cd ../.. && uv run python -m app.slo deploy/vmalert/slo.yml -o "$merged/slo.yml")
 sync_rules "$merged" ../vmalert/rules.live
 rm -rf "$merged"
 [ -f alert-token ] || : > alert-token   # compose refuses to start when the secret file is missing

@@ -24,6 +24,30 @@ What to know:
 - **Back them up** with the database dump (next sections): the five files and `secrets.env` are the only part of the installation that is neither in Git nor in the database, and `ops-service.env` holds the runner signing key. Keep your configuration repository, with `rules.local/` and the catalog, as the backup of those. If you generated the key as in `runner/README.md`, the file `/root/runner-signing-seed` holds the private key a second time: delete it once the key is in `ops-service.env`.
 - **Upgrade:** the CHANGELOG names a new variable or file; add it before you deploy (step 3 below).
 
+
+### SLOs instead of fixed thresholds
+
+`HighErrorRate` (5 % errors) and `SlowRoute` (p95 over 1 s) stay as the defaults. For a service whose users deserve a number, write a service level objective and let Pikett generate the burn-rate alerts. Copy `deploy/vmalert/slo.example.yml` to `deploy/vmalert/slo.yml`:
+
+```yaml
+slos:
+  - service: acme-api   # the service.name of the span metrics
+    target: 99.9        # percent of the requests that must succeed
+    window: 30d         # 7d to 90d
+    latency:            # optional
+      threshold: 0.5    # seconds, a bucket boundary of the duration histogram
+      target: 99
+```
+
+Generate the rules and send them with the other own rules:
+
+```bash
+uv run python -m app.slo deploy/vmalert/slo.yml -o deploy/vmalert/rules.local/slo.yml
+tar -C deploy/vmalert/rules.local -cf - . | ssh deploy@<ops-server> "v1.2.3 rules"
+```
+
+The error budget is what the target leaves (0.1 % for 99.9 %). Each SLO gets three alerts that follow the multiwindow, multi-burn-rate scheme: `SLOBurnFast` (P1: 2 % of the budget spent in an hour, 14.4 times too fast for a 30-day window), `SLOBurnSlow` (P1: 5 % in six hours) and `SLOBurnTicket` (P2: 10 % in three days). An alert needs the burn in a long and in a short window, so it fires quickly when the budget goes fast and stops quickly when the problem is over. A latency target adds the same three as `SLOLatencyBurn...`. The deploy checks the generated file with vmalert like every own rule. Without `slo.yml` nothing changes. The local stack (`dev/compose.sh`) generates the rules from `deploy/vmalert/slo.yml` when the file exists.
+
 ## Upgrade
 
 1. **Read the [CHANGELOG](../CHANGELOG.md)** for every version between yours and the new one. The upgrade notes come first in each entry. After a deploy with `ops-deploy`, `/health` on the ops service shows the running version (the commit of the image); after `provision.sh deploy` or a plain `docker build` it shows `dev`.

@@ -1,0 +1,13 @@
+# Service level objectives of this installation. Copy to slo.yml, then generate the burn-rate alert rules:
+#   uv run python -m app.slo deploy/vmalert/slo.yml -o deploy/vmalert/rules.local/slo.yml
+# The default rules (HighErrorRate, SlowRoute) stay; the generated alerts are added next to them.
+slos:
+  - service: acme-api   # the service.name of the span metrics
+    target: 99.9        # percent of the requests that must succeed
+    window: 30d         # 7d to 90d
+    latency:            # optional: percent of the requests that must be faster than the threshold
+      threshold: 0.5    # seconds, one of the bucket boundaries of the duration histogram
+      target: 99
+  - service: acme-web
+    target: 99.5
+    window: 28d
