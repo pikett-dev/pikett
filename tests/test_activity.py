@@ -526,3 +526,42 @@ def test_every_check_that_needs_hosts_reports_itself_as_off_without_them(session
         sessions, signals, FakeChat(), clock, [], known_users=[], any_time_users=[], locale=EN
     ).enabled()
     assert not PatchCheck(sessions, signals, clock, [], locale=EN, self_rebooting=[]).enabled()
+
+
+class Silent(Probe):
+    def __init__(self, enabled: bool, fail: bool = False) -> None:
+        super().__init__(fail=fail)
+        self._enabled = enabled
+
+    def enabled(self) -> bool:
+        return self._enabled
+
+
+async def test_off_never_hides_a_failed_run(sessions):
+    async with sessions() as session, session.begin():
+        session.add(
+            OpsRun(name="probe_job", kind="check", started_at=NOW, finished_at=NOW, status="failed", summary="x")
+        )
+
+    failed = await _overview(sessions, Silent(enabled=False), NOW, NOW - timedelta(days=1))
+
+    assert failed.state == overview.PROBLEM  # not set up, but its last run failed: that is shown
+
+
+async def test_checks_that_are_set_up_are_not_off(sessions, service, clock):
+    from app.security.lynis import LynisCheck
+    from app.security.osv import OsvCheck
+
+    signals = Signals(sessions, service, clock)
+    scanner = object()
+    assert LynisCheck(sessions, signals, clock, ["app-1"], locale=EN).enabled()
+    assert OsvCheck(sessions, signals, clock, ["acme/core"], scanner, locale=EN).enabled()
+    assert not OsvCheck(sessions, signals, clock, [], scanner, locale=EN).enabled()  # no repos: off
+
+
+def test_the_image_check_is_on_with_only_coolify_configured(sessions, clock):
+    from app.security.images import ImageUpdatesCheck
+
+    only_coolify = ImageUpdatesCheck(sessions, clock, [], object(), object(), locale=EN)
+    nothing = ImageUpdatesCheck(sessions, clock, [], object(), None, locale=EN)
+    assert only_coolify.enabled() and not nothing.enabled()

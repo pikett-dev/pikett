@@ -8,4 +8,4 @@ def test_table_cells_wrap_long_unbroken_text_so_the_page_does_not_scroll_sideway
     # 390 px screen (checked in a browser; this test keeps the rule from being dropped).
     css = (TEMPLATES / "base.html").read_text()
 
-    assert "td { overflow-wrap: anywhere; }" in css
+    assert "td code { overflow-wrap: anywhere; }" in css

@@ -168,3 +168,74 @@ def test_the_timeline_shows_translated_event_names_and_an_unknown_one_as_it_is(c
     assert "<td>Alert opened</td>" in page and "<td>Paged <span" in page  # opened and paged by the alert
     assert "<td>opened" not in page
     assert "<td>invented_kind</td>" in page  # no text for it: the raw name, nothing breaks
+
+
+# --- robustness and the cache of the rules source ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"data": {"groups": [{"name": "g", "rules": None}]}},  # a group without a list of rules
+        {"data": {"groups": [{"name": "g", "rules": ["x", 5, None]}]}},  # rules that are not objects
+        {"data": {"groups": [None, 3, "g"]}},  # groups that are not objects
+    ],
+)
+async def test_a_strange_answer_from_vmalert_never_raises(body) -> None:
+    assert await source(lambda request: httpx.Response(200, json=body)).find("AppServerSilent") is None
+
+
+class Ticking:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_the_rules_are_read_once_a_minute_not_on_every_page_view() -> None:
+    calls: list[int] = []
+    clock = Ticking()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json=GROUPS)
+
+    rules = VmalertRules(httpx.AsyncClient(transport=httpx.MockTransport(handler)), "http://vmalert:8880", now=clock)
+    for _ in range(3):
+        assert await rules.find("AppServerSilent") is not None
+    assert len(calls) == 1
+
+    clock.now += 61
+    assert await rules.find("AppServerSilent") is not None
+    assert len(calls) == 2
+
+
+async def test_an_unreachable_vmalert_is_asked_once_a_minute_too() -> None:
+    calls: list[int] = []
+    clock = Ticking()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ConnectError("down")
+
+    rules = VmalertRules(httpx.AsyncClient(transport=httpx.MockTransport(handler)), "http://vmalert:8880", now=clock)
+    assert [await rules.find("AppServerSilent") for _ in range(3)] == [None, None, None]
+    assert len(calls) == 1  # the page does not wait for a dead vmalert on every view
+
+    clock.now += 61
+    await rules.find("AppServerSilent")
+    assert len(calls) == 2
+
+
+def test_a_user_id_is_replaced_only_as_a_whole_word() -> None:
+    from app.web.pages import named
+
+    people = {"U_AL": "Al", "U_ALICE": "Alice"}
+
+    assert named("U_ALICE for 30 min", people) == "Alice for 30 min"
+    assert (
+        named("U_AL asked, XU_ALICE did not, U_ALICE2 neither", people)
+        == "Al asked, XU_ALICE did not, U_ALICE2 neither"
+    )
+    assert named("nobody", {}) == "nobody"

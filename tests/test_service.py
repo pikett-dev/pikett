@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import select, text
@@ -9,7 +9,7 @@ from app.incidents.schemas import AlertIn
 from app.incidents.service import IncidentService
 from app.models import Incident, IncidentEvent
 from app.oncall import OnCall
-from tests.fakes import ALICE, EN, Clock
+from tests.fakes import ALICE, BOB, EN, Clock
 
 
 def firing(name="DiskAlmostFull", severity="P2", **labels) -> AlertIn:
@@ -379,3 +379,50 @@ def test_every_kind_of_timeline_entry_has_a_text_in_both_languages_and_the_list_
         texts = json.loads((root / "i18n/locales" / f"{language}.json").read_text())
         missing = [kind for kind in EVENT_KINDS if not texts.get(f"web.incident.event.{kind}")]
         assert not missing, f"{language}: no text for {missing}"
+
+
+async def test_the_repeat_page_goes_to_whoever_is_on_call_when_the_rotation_week_rolls_over(
+    sessions, chat, pager, clock
+):
+    service = IncidentService(
+        sessions,
+        chat,
+        pager,
+        OnCall([ALICE, BOB], date(2026, 10, 19), EN),
+        clock,
+        "http://ops.test",
+        locale=EN,
+        page_repeat=timedelta(minutes=5),
+    )
+    clock.now = datetime(2026, 10, 25, 22, 58, tzinfo=UTC)  # Sunday 23:58 in Vienna, week 0 (Alice)
+    await tick(service, firing(P1, "P1"))
+    clock.advance(timedelta(minutes=5))  # Monday 00:03 in Vienna, week 1 (Bob)
+    await tick(service, firing(P1, "P1"))
+
+    assert pager.pages == [("Alice", False), ("Bob", False)]
+
+
+async def test_the_primary_keeps_being_paged_after_the_escalation(service, pager, clock):
+    await tick(service, firing(P1, "P1"))
+    for _ in range(4):
+        clock.advance(timedelta(minutes=5))
+        await tick(service, firing(P1, "P1"))
+
+    escalations = [page for page in pager.pages if page[1]]
+    assert escalations == [("Bob", True)]  # escalated exactly once
+    assert pager.pages.count(("Alice", False)) >= 4  # and Alice is still paged on the interval
+
+
+async def test_an_acknowledgement_waits_for_a_page_that_is_going_out(solo, pager, clock, sessions):
+    await tick(solo, firing(P1, "P1"))
+    clock.advance(timedelta(minutes=5))
+    pager.delay = 0.05  # the repeat page takes a moment, the acknowledgement arrives meanwhile
+
+    await asyncio.gather(solo.deliver(1), solo.acknowledge(1, "U_ALICE"))
+
+    async with sessions() as session:
+        kinds = list(await session.scalars(select(IncidentEvent.kind).order_by(IncidentEvent.id)))
+    assert kinds == ["opened", "posted", "paged", "repaged", "acked"]  # the page is recorded before the ack
+    clock.advance(timedelta(minutes=30))
+    await tick(solo, firing(P1, "P1"))
+    assert len(pager.pages) == 2  # and nothing more goes out after the acknowledgement

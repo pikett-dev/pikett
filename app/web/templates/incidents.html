@@ -7,7 +7,7 @@
   {% for key in ('all', 'open') %}<a href="/incidents{{ '?state=open' if key == 'open' }}"{% if state == key %} aria-current="true" class="on"{% endif %}>{{ t('web.incidents.filter_' ~ key) }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
 </p>
 {% if not rows %}<p class="muted">{{ t('web.incidents.none_open' if state == 'open' else 'web.incidents.none') }}</p>{% else %}
-<table>
+<table class="incident-list">
   <thead><tr><th>{{ t('web.incidents.level') }}</th><th>{{ t('web.incidents.alert') }}</th><th>{{ t('web.incidents.started') }}</th><th>{{ t('web.incidents.duration') }}</th><th>{{ t('web.incidents.status') }}</th></tr></thead>
   <tbody>
   {% for r in rows %}{% set i = r.incident %}

@@ -30,6 +30,7 @@
     h2 { font-size: 1.05rem; font-weight: 650; margin: 36px 0 12px; }
     code { font-size: 14px; }
     code.expr { white-space: pre-wrap; }
+    @media (max-width: 560px) { .incident-list th, .incident-list td { padding: 8px 3px; font-size: 13px; } } /* five columns fit 390 px */
     .filters a.on { color: var(--fg); font-weight: 600; text-decoration: none; }
     .paging { display: flex; gap: 16px; align-items: baseline; margin: 20px 0 0; }
     .muted { color: var(--muted); }
@@ -39,7 +40,7 @@
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
     th { color: var(--muted); font-weight: 600; font-size: 14px; }
-    td { overflow-wrap: anywhere; } /* long evidence lines, URLs and label values must wrap, not widen the page at 390 px */
+    td code { overflow-wrap: anywhere; } /* long evidence lines and label values must wrap, not widen the page at 390 px */
 
     .top { display: flex; align-items: baseline; gap: 24px; padding: 18px 0 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
     .brand { font-weight: 700; color: var(--fg); text-decoration: none; margin-right: auto; display: inline-flex; align-items: center; gap: 8px; }

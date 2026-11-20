@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -18,14 +19,15 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 
+router.include_router(activity.router)
+
+
 def named(text: str, people: dict[str, str]) -> str:
     """A timeline detail with the Slack user ids it mentions replaced by names; unknown ids stay as they are."""
-    for user_id, name in people.items():
-        text = text.replace(user_id, name)
-    return text
-
-
-router.include_router(activity.router)
+    if not people:
+        return text
+    ids = "|".join(re.escape(user_id) for user_id in sorted(people, key=len, reverse=True))
+    return re.sub(rf"(?<![\w])({ids})(?![\w])", lambda match: people[match.group(1)], text)
 
 
 @router.get("/incidents", response_class=HTMLResponse)

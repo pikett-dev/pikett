@@ -39,3 +39,6 @@ deploy/vmalert.stage.*/
 *.token
 !*-token.example
 !*.token.example
+
+# Logs
+*.log

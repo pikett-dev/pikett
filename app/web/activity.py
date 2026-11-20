@@ -41,14 +41,12 @@ class Attention:
 
 
 def is_setup_gap(row: CheckRow) -> bool:
-    """A check that has never delivered anything and is flagged for it: a report that never came, a job that never ran.
-    A check that reads host reports counts too while none has ever arrived, even when its own job has run.
+    """A check that expects reports or runs, none has ever arrived, and no line asks a person to act.
 
     On a fresh install that is not a problem but a step still to do (install the collector, set a token), so it is
-    listed apart from what needs a person now. A check that ran before and stopped is a real problem."""
-    return row.state in (checks_overview.OVERDUE, checks_overview.WARN) and (
-        row.last_run is None or row.awaiting_reports
-    )
+    listed apart from what needs a person now. A check that ran before and stopped is a real problem, and so is a
+    check without anything to wait for (it is driven by events) or one that asks for an action."""
+    return row.state in (checks_overview.OVERDUE, checks_overview.WARN) and row.awaiting_data and not row.action_needed
 
 
 def _attention(
@@ -81,7 +79,11 @@ def _hero(locale: Locale, items: list[Attention], total: int, setup: int = 0) ->
     """The state, the sentence, and the line under it. `setup` counts the steps of an install that is not finished."""
     if not items:
         if setup:
-            return "ok", locale.t("web.hero.ok"), locale.t("web.hero.setup", n=setup)
+            return (
+                "ok",
+                locale.t("web.hero.ok"),
+                locale.t("web.hero.setup_one" if setup == 1 else "web.hero.setup", n=setup),
+            )
         lead = locale.t("web.hero.lead", n=total) if total else locale.t("web.overview.no_checks")
         return "ok", locale.t("web.hero.ok"), lead
     urgent = any(item.state == "problem" for item in items)

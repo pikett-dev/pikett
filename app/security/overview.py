@@ -49,7 +49,10 @@ class CheckRow:
     group: str = ""
     strip: tuple[tuple[date, str], ...] = ()  # one state per day, oldest first
     name: str = ""  # the check's class name, the key of its help text
-    awaiting_reports: bool = False  # it reads host reports and none has ever arrived: a collector is not set up yet
+    # It expects reports or runs and none has ever arrived: a collector or a job is not set up yet. Event-driven
+    # checks (nothing to wait for) are never awaiting.
+    awaiting_data: bool = False
+    action_needed: bool = False  # a line asks a person to do something (a pending reboot, a newer image)
 
     @property
     def headline(self) -> str:
@@ -129,7 +132,8 @@ async def _cadence_and_state(
     if saved is not None:
         cadence.append(locale.t("web.cadence.half_hourly"))
         judge(saved.updated_at, BACKUP_MAX_AGE)
-    awaiting = bool(check.report_kinds()) and not reports_arrived
+    kinds, jobs = check.report_kinds(), check.scheduled()
+    awaiting = bool(kinds or jobs) and (not seen or (bool(kinds) and not reports_arrived))
     return ", ".join(cadence) or locale.t("web.cadence.events"), state, max(seen) if seen else None, extra, awaiting
 
 
@@ -207,10 +211,13 @@ async def build(
             cadence, state, last, extra, awaiting = await _cadence_and_state(locale, session, check, now, started)
             strip = await _strip(session, check, now, locale.tz)
         lines = extra + lines
+        shown = _worse(state, _line_state(lines))
+        if not check.enabled() and shown != PROBLEM:  # a failed run is never hidden behind "off"
+            shown = OFF
         rows.append(
             CheckRow(
                 label=locale.t(f"security.{CHECK_KEYS[name]}.label") if name in CHECK_KEYS else name,
-                state=_worse(state, _line_state(lines)) if check.enabled() else OFF,
+                state=shown,
                 last_run=last,
                 cadence=cadence,
                 lines=[plain(line) for line in lines],
@@ -218,7 +225,8 @@ async def build(
                 group=GROUP_OF.get(name, OTHER_GROUP),
                 strip=strip,
                 name=name,
-                awaiting_reports=awaiting,
+                awaiting_data=awaiting,
+                action_needed=any(needs_action(line) for line in lines),
             )
         )
     return rows

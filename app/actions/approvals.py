@@ -137,20 +137,21 @@ class RunbookApprovals:
             incident = await session.get(Incident, analysis.incident_id)
         if incident is None or incident.status != "open":
             return  # resolved while the analysis ran: nothing left to fix
-        await self._jobs.cancel_proposals(analysis.incident_id, "a newer proposal replaced it")
         try:
             book = self._jobs.catalog.get(runbook)
             params: dict[str, Any] = {}
             if "application" in book.params:
                 params["application"] = str(data.get("runbook_application") or "")
-            if "commit" in book.params:  # a rollback: fix the target now, so the approval shows what will happen
+            if "commit" in book.params and "application" in params:  # a rollback: fix the target now
                 host = str(data.get("runbook_host") or "")
                 listed = params["application"] in self._jobs.applications.get(host, {})  # propose checks it too
                 found = await redeploy_target(self._deployments, params["application"]) if listed else None
                 if found is None:
-                    log.info("proposal of analysis %s not offered: no target commit could be told", analysis.id)
+                    log.warning("proposal of analysis %s not offered: no target commit could be told", analysis.id)
+                    await self._tell(channel, thread_ts, "actions.no_target", title=book.text("title", "en"))
                     return
                 params["current"], params["commit"] = found
+            await self._jobs.cancel_proposals(analysis.incident_id, "a newer proposal replaced it")
             job = await self._jobs.propose(
                 runbook,
                 params,
@@ -166,6 +167,13 @@ class RunbookApprovals:
             log.exception("could not create the job for analysis %s", analysis.id)
             return
         await self._post(job, book, channel, thread_ts)
+
+    async def _tell(self, channel: str, thread_ts: str, key: str, **values: str) -> None:
+        """A short line in the thread; a failed post is only logged."""
+        try:
+            await self._chat.reply(channel, thread_ts, self._locale.t(key, **values))
+        except Exception:
+            log.exception("posting a note in the incident thread failed")
 
     async def _post(self, job: ActionJob, book: Runbook, channel: str, thread_ts: str) -> None:
         text, blocks = message(self._locale, job, book, self._jobs.applications.get(job.host))

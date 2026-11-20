@@ -101,3 +101,34 @@ def test_a_check_whose_job_ran_but_whose_server_reports_never_came_is_still_setu
 
     assert "Image updates and Coolify" in section(page, "Setup incomplete")
     assert "Image updates and Coolify" not in section(page, "Needs you")
+
+
+def _row(**fields):
+    from app.security import overview
+
+    values = {"label": "X", "state": overview.WARN, "last_run": None, "cadence": "", "lines": ["x"], "jobs": []}
+    return overview.CheckRow(**{**values, **fields})
+
+
+def test_only_a_check_that_waits_for_data_and_asks_for_no_action_is_a_setup_gap() -> None:
+    from app.security import overview
+    from app.web.activity import is_setup_gap
+
+    assert is_setup_gap(_row(awaiting_data=True))
+    assert is_setup_gap(_row(awaiting_data=True, state=overview.OVERDUE))
+    # An event-driven check (nothing to wait for), like the reboot questions: a warning is a real one.
+    assert not is_setup_gap(_row(last_run=None))
+    # The fallback card for runners that could not be read is a warning, not a setup step.
+    assert not is_setup_gap(_row(name="RunnerHeartbeat"))
+    # A line that asks a person to act (a pending reboot, a newer image) is never a setup step.
+    assert not is_setup_gap(_row(awaiting_data=True, action_needed=True))
+    # A check that ran and has a problem is not setup either.
+    assert not is_setup_gap(_row(awaiting_data=True, state=overview.PROBLEM))
+
+
+def test_one_open_setup_step_reads_in_the_singular(client) -> None:
+    from app.web.activity import _hero
+    from tests.fakes import EN
+
+    assert _hero(EN, [], 0, 1)[2] == "Nothing needs you now. One step of the setup is still open."
+    assert _hero(EN, [], 0, 3)[2] == "Nothing needs you now. 3 steps of the setup are still open."

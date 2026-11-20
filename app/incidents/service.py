@@ -338,7 +338,7 @@ class IncidentService:
     ) -> bool:
         """Apply a change to an open incident, then refresh its chat message. False if it is not open."""
         now = self._clock()
-        async with self._sessions() as session:
+        async with self._lock_for(incident_id), self._sessions() as session:  # not while a page is going out
             incident = await session.get(Incident, incident_id)
             if incident is None or incident.status != "open":
                 return False

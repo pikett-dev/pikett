@@ -208,6 +208,23 @@ async def test_a_rollback_without_a_known_target_gets_no_job_and_no_button(
         await analysis_row(sessions, **ROLLBACK), "C1", "ts-1"
     )
     assert await all_jobs(sessions) == [] and chat.messages == []
+    assert len(chat.replies) == 1 and "not offered" in chat.replies[0] and "COOLIFY_URL" in chat.replies[0]
+
+
+async def test_a_rollback_without_a_target_does_not_cancel_the_proposal_that_is_waiting(
+    service, sessions, jobs, chat, clock
+) -> None:
+    await open_incident(service)
+    first = FakeDeployments([deploy(CURRENT), deploy(TARGET)])
+    await rollback_approvals(sessions, jobs, chat, clock, first).offer(
+        await analysis_row(sessions, **ROLLBACK), "C1", "ts-1"
+    )
+    broken = FakeDeployments(error=SourceError("Coolify is not reachable (ConnectError)"))
+    await rollback_approvals(sessions, jobs, chat, clock, broken).offer(
+        await analysis_row(sessions, **ROLLBACK), "C1", "ts-1"
+    )
+
+    assert [job.status for job in await all_jobs(sessions)] == ["proposed"]  # the earlier one can still be approved
 
 
 async def test_a_rollback_of_an_application_that_is_not_listed_asks_coolify_nothing(

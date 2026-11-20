@@ -309,3 +309,11 @@ def test_every_catalog_runbook_has_code_or_is_a_coolify_runbook() -> None:
 def test_the_catalog_rollback_hints_exist_for_every_runbook() -> None:
     assert all(book.rollback for book in CATALOG.runbooks.values())
     assert json.loads((Path(__file__).parent.parent / "runner" / "catalog.json").read_text())["version"] == 1
+
+
+def test_redeploy_refuses_clearly_when_the_job_carries_no_approved_commits(tmp_path) -> None:
+    # An old catalog on both sides: consistent digest, but no parameters current and commit.
+    coolify = FakeCoolify([deployment("c3"), deployment("c1")])
+    outcome = runbooks(tmp_path, coolify=coolify)(job("redeploy_previous", application=APP))
+    assert not outcome.ok and "refused" in outcome.summary and "catalog.json" in outcome.summary
+    assert ("rollback", APP, "c1") not in coolify.calls

@@ -104,3 +104,8 @@ def test_no_repeat_page_when(overrides):
 
 def test_a_zero_interval_still_pages_the_first_time():
     assert page(paged_at=None, repeat_every=timedelta(0))
+
+
+def test_a_negative_interval_pages_only_once_and_the_exact_interval_is_due():
+    assert not page(repeat_every=timedelta(minutes=-5))
+    assert page(paged_at=NOW - timedelta(minutes=5), repeat_every=timedelta(minutes=5))

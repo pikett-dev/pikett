@@ -200,6 +200,12 @@ class Runbooks:
             if found is None:
                 return Outcome(False, "there is no earlier finished deployment to go back to")
             current, previous = found
+            if "current" not in job.params or "commit" not in job.params:
+                return Outcome(
+                    False,
+                    "refused: the job carries no approved commits; add the parameters current and commit to "
+                    "redeploy_previous in your catalog.json (see runner/catalog.json)",
+                )
             approved_current, approved_target = str(job.params["current"]), str(job.params["commit"])
             if (current, previous) != (approved_current, approved_target):
                 # Someone deployed in between: what the approval showed is no longer what a rollback would do.
