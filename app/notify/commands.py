@@ -6,6 +6,7 @@ Writing subcommands need a user on SLACK_ALLOWED_USERS; listing does not.
 
 from app.i18n import Locale
 from app.incidents.silences import SilenceError, SilenceService, parse_duration, parse_matchers
+from app.notify.oncall_command import OnCallCommands
 
 
 class Commands:
@@ -13,12 +14,17 @@ class Commands:
         self._allowed = set(allowed_users)
         self._locale = locale
         self.windows = windows
+        self.oncall: OnCallCommands | None = None
 
     async def run(self, user_id: str, text: str) -> str:
         """The answer to `/pikett <text>`, shown only to the person who typed it."""
         words = text.split()
         if not words or words[0].lower() in ("help", "?"):
             return self._locale.t("command.help")
+        if words[0].lower() == "oncall":
+            if self.oncall is None:
+                return self._locale.t("errors.starting")
+            return await self.oncall.run(user_id, words[1:], allowed=user_id in self._allowed)
         if words[0].lower() == "silence":
             return await self._silence(user_id, words[1:])
         return self._locale.t("command.unknown", word=words[0][:30])

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% set nav = "oncall" %}
+{% block title %}{{ t('web.oncall.title') }} · {{ BRAND }}{% endblock %}
+{% block content %}
+<h1>{{ t('web.oncall.title') }}</h1>
+{% if not rotation and not now_name %}<p class="muted">{{ t('oncall.nobody') }}</p>{% else %}
+<table>
+  <tr><th>{{ t('web.oncall.now') }}</th><td><strong>{{ now_name }}</strong></td></tr>
+  {% if second %}<tr><th>{{ t('web.oncall.second') }}</th><td>{{ second }}</td></tr>{% endif %}
+  <tr><th>{{ t('web.oncall.rotation') }}</th><td>{{ rotation | join(' → ') }}</td></tr>
+  {% if quiet %}<tr><th>{{ t('web.oncall.quiet') }}</th><td>{{ '%02d:%02d' | format(quiet[0].hour, quiet[0].minute) }}–{{ '%02d:%02d' | format(quiet[1].hour, quiet[1].minute) }} <span class="muted">{{ t('web.oncall.quiet_note') }}</span></td></tr>{% endif %}
+</table>
+{% if covers %}
+<h2>{{ t('web.oncall.covers') }}</h2>
+<table>{% for name, start, end in covers %}<tr><th>{{ start | local }}</th><td>{{ name }} <span class="muted">{{ t('web.oncall.until', at=end | local) }}</span></td></tr>{% endfor %}</table>
+{% endif %}
+<h2>{{ t('web.oncall.schedule') }}</h2>
+<table>{% for name, start, end in weeks %}<tr><th>{{ start | local }}</th><td>{{ name }}</td></tr>{% endfor %}</table>
+<p><a href="/oncall.ics">{{ t('web.oncall.ics') }}</a> <span class="muted">{{ t('web.oncall.ics_note') }}</span></p>
+{% endif %}
+{% endblock %}

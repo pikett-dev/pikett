@@ -32,12 +32,15 @@ from app.jobs import Jobs
 from app.models import IncidentAnalysis
 from app.notify.base import ChatNotifier, Pager
 from app.notify.ntfy import NtfyPager
+from app.notify.oncall_command import OnCallCommands
 from app.notify.slack import ButtonActions, LogNotifier, SlackNotifier
 from app.oncall import OnCall, utcnow
+from app.oncall_store import OnCallNames, OnCallProvider, OnCallStore
 from app.rules import VmalertRules
 from app.security.signals import Signals
 from app.security.wiring import build_security
 from app.web import legacy, pages, silences
+from app.web import oncall as oncall_page
 from app.web.templating import STATIC_DIR, build_templates
 from runner.catalog import load_installed_catalog
 from runner.keys import private_key_from_b64
@@ -74,7 +77,15 @@ def create_app(
         await migrate(engine)
         sessions = create_session_factory(engine)
 
-        oncall = OnCall(settings.oncall_people, date.fromisoformat(settings.oncall_anchor), locale)
+        anchor = date.fromisoformat(settings.oncall_anchor)
+        env_rotation = OnCall(settings.oncall_people, anchor, locale)  # also checks that the anchor is a Monday
+        oncall_store = OnCallStore(sessions, clock, locale)
+        # The first start after the upgrade copies the environment into the database; from then on the database rules.
+        seeded = await oncall_store.seed(settings.oncall_people, anchor)
+        if settings.oncall_people and not seeded:
+            log.info("ONCALL_PEOPLE is only read at the first start: the rotation lives in the database now (/oncall)")
+        oncall = OnCallProvider(oncall_store, anchor, env_rotation)
+        await oncall.refresh()
         # Also when the agent is off now: nothing else clears these rows.
         await fail_interrupted_analyses(sessions, clock, locale)
         agent = build_agent_llm(settings, sessions, clock)  # None without an API key: the agent is off
@@ -100,14 +111,12 @@ def create_app(
             active_chat: ChatNotifier = chat or slack or log_notifier
             if chat is None and slack is None:
                 log.warning("Slack tokens are not set, messages are only logged")
-            active_pager: Pager = pager or (
-                NtfyPager(settings.ntfy_url, settings.ntfy_token, client, locale)
-                if settings.oncall_people
-                else log_notifier
-            )
+            # Always ntfy: the people live in the database now, so the environment says nothing about who exists.
+            active_pager: Pager = pager or NtfyPager(settings.ntfy_url, settings.ntfy_token, client, locale)
 
             windows = SilenceService(sessions, clock)
             actions.commands.windows = windows
+            actions.commands.oncall = OnCallCommands(oncall_store, oncall, locale, clock, anchor)
             service = IncidentService(
                 sessions,
                 active_chat,
@@ -179,7 +188,8 @@ def create_app(
             )
             app.state.action_jobs = action_jobs
             app.state.windows = windows
-            app.state.people = {p.slack_user_id: p.name for p in settings.oncall_people}
+            app.state.people = OnCallNames(oncall)
+            app.state.oncall = oncall
             app.state.rules = VmalertRules(client, settings.vmalert_url) if settings.vmalert_url else None
             app.state.runner_tokens = {h: t.get_secret_value() for h, t in settings.runner_tokens.items()}
             action_signals = Signals(sessions, service, clock)
@@ -219,6 +229,7 @@ def create_app(
                 RebootJobs(actions.reboots, action_jobs, clock),
                 approvals,
                 fix_prs,
+                oncall,
                 *((DeployWindows(changes, windows, locale),) if changes is not None else ()),
             )
             jobs = Jobs(
@@ -268,5 +279,6 @@ def create_app(
     app.include_router(runner_api.router)
     app.include_router(pages.router)
     app.include_router(silences.router)
+    app.include_router(oncall_page.router)
     app.include_router(legacy.router)
     return app

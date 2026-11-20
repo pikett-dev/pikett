@@ -60,7 +60,7 @@ What the on-call person sees: the incident thread (the analysis quotes its evide
 **Alerting**
 - Accepts alerts in the Alertmanager v2 format (`POST /api/v2/alerts`), so vmalert, Prometheus or anything that speaks that format can feed it.
 - One incident per alert, one Slack thread per incident, with buttons: acknowledge, mute 1 h / 24 h, analyse deeper.
-- P1 pages the person on call through [ntfy](https://ntfy.sh); without an acknowledgement after 10 minutes the second person is paged too. Weekly on-call rotation, `/oncall` in Slack.
+- P1 pages the person on call through [ntfy](https://ntfy.sh); without an acknowledgement after 10 minutes the second person is paged too. Weekly on-call rotation that lives in the database: swap with `/pikett oncall swap bob 2d`, add or remove people, quiet hours for P2 (`/pikett oncall quiet 22:00-07:00`), a page `/oncall` and a calendar file `/oncall.ics`, all without a restart. `/oncall` in Slack still says who is on call.
 - Maintenance windows hold back the alerts of a server or an app while you work on it: `/pikett silence host=app-1 2h` in Slack or the page `/silences`. Pikett opens them itself while it patches or reboots a server and while Coolify deploys.
 - Reminders in the thread (P1 every 30 min, at most 6; P2 every 4 h, at most 3) and "resolved after X min" on recovery.
 - A watchdog alert proves the alerting pipeline itself works. If Slack or ntfy are down for a moment, notifications are retried on the next tick (30 s). A heartbeat covers the case where the ops server itself dies: a plain `GET` every 5 minutes to [healthchecks.io](https://healthchecks.io) or any other push monitor that runs outside the ops server (an Uptime Kuma push monitor works too).
@@ -232,7 +232,7 @@ The service reads its settings from environment variables in `app/config.py` (py
 | `BASE_URL` | URL of the ops service as your team reaches it (Tailscale), used for links in messages |
 | `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_ALERTS_CHANNEL`, `SLACK_OPS_CHANNEL` | Slack app in Socket Mode |
 | `SLACK_ALLOWED_USERS` | Slack user IDs allowed to press buttons |
-| `ONCALL_PEOPLE`, `ONCALL_ANCHOR` | On-call rotation (name, Slack ID, ntfy topic) and the Monday it starts |
+| `ONCALL_PEOPLE`, `ONCALL_ANCHOR` | The first on-call rotation (name, Slack ID, ntfy topic) and the Monday it starts. They are copied into the database once, at the first start with an empty rotation; after that the rotation lives in the database and these variables are ignored. Change it with `/pikett oncall` in Slack |
 | `NTFY_URL`, `NTFY_TOKEN` | Pager |
 | `ALERT_SUPPRESSIONS` | Alerts of one host that arrive together become one incident. An incident whose first alert is a key absorbs the listed alerts of the same host while it is open. JSON, default `{"AppHostSilent": ["ContainerGone"]}`, `{}` for none |
 | `PAGE_REPEAT_MINUTES` | An unacknowledged P1 is paged again at least this many minutes apart until someone acknowledges or it resolves (default 5, `0` pages once) |

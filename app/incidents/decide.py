@@ -63,9 +63,11 @@ def reminder_due(
     last_notified_at: datetime,
     silenced_until: datetime | None,
     now: datetime,
+    quiet: bool = False,
 ) -> bool:
+    """A reminder is due after the interval of the severity. In quiet hours only a P1 reminds."""
     policy = _REMINDERS.get(severity)
-    if policy is None or is_silenced(silenced_until, now):
+    if policy is None or is_silenced(silenced_until, now) or (quiet and severity != "P1"):
         return False
     interval, maximum = policy
     return reminder_count < maximum and now - last_notified_at >= interval

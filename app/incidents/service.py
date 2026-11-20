@@ -16,7 +16,7 @@ from app.incidents.memory import INTERNAL_ORIGIN, memory_key
 from app.incidents.schemas import AlertIn
 from app.models import Incident, IncidentAlert, IncidentEvent, Silence
 from app.notify.base import ChatNotifier, IncidentView, Pager
-from app.oncall import OnCall
+from app.oncall import OnCallSource
 from app.timefmt import minutes
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ class IncidentService:
         sessions: async_sessionmaker[AsyncSession],
         chat: ChatNotifier,
         pager: Pager,
-        oncall: OnCall,
+        oncall: OnCallSource,
         clock: Callable[[], datetime],
         base_url: str,
         *,
@@ -366,12 +366,15 @@ class IncidentService:
             return
         if decide.is_silenced(incident.silenced_until, now):  # held back by a maintenance window; the tick retries
             return
+        if incident.severity != "P1" and self._oncall.is_quiet(now):  # quiet hours: it waits for the morning
+            return
         try:
             channel, ts = await self._chat.post_incident(view)
         except Exception:
             log.exception("posting incident %s to chat failed, retrying on the next tick", incident.id)
             return
         incident.slack_channel, incident.slack_ts = channel, ts
+        incident.last_notified_at = now  # the reminder clock starts at the post, not at the (maybe hours older) start
         self._event(session, incident, now, "posted")
         await session.commit()
 
@@ -551,6 +554,7 @@ class IncidentService:
                 reminder_count=incident.reminder_count,
                 last_notified_at=incident.last_notified_at,
                 silenced_until=incident.silenced_until,
+                quiet=self._oncall.is_quiet(now),
                 now=now,
             ):
                 try:

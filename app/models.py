@@ -1,8 +1,8 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, Text, Time
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -81,6 +81,39 @@ class Silence(Base):
     author: Mapped[str] = mapped_column(Text)
     comment: Mapped[str] = mapped_column(Text, default="")
     source: Mapped[str] = mapped_column(Text, default="user")  # 'user', or 'auto:<cause>'
+    created_at: Mapped[datetime] = _ts()
+
+
+class OnCallPerson(Base):
+    """A person of the on-call rotation, in order. Schema in app/migrations."""
+
+    __tablename__ = "oncall_person"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    slack_user_id: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    ntfy_topic: Mapped[str] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class OnCallConfig(Base):
+    __tablename__ = "oncall_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    anchor: Mapped[date] = mapped_column(Date)
+    quiet_from: Mapped[time | None] = mapped_column(Time)
+    quiet_until: Mapped[time | None] = mapped_column(Time)
+
+
+class OnCallOverride(Base):
+    __tablename__ = "oncall_override"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    slack_user_id: Mapped[str] = mapped_column(Text)
+    starts_at: Mapped[datetime] = _ts()
+    ends_at: Mapped[datetime] = _ts()
+    author: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
 
 
