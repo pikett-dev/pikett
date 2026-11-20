@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ incident.title }} · {{ BRAND }}{% endblock %}
 {% block content %}
+<div class="detail">
 <p><a href="/incidents">{{ t('web.incident.all') }}</a> · <a href="/ops/history">{{ t('web.incident.history') }}</a></p>
 <h1><span class="{{ incident.severity }}">{{ incident.severity }}</span> {{ incident.title }}</h1>
 {% if incident.annotations.get('summary') %}<p>{{ incident.annotations['summary'] }}</p>{% endif %}
@@ -61,4 +62,5 @@
 <table>
   {% for e in events %}<tr><th>{{ e.at | local }}</th><td>{{ label('web.incident.event', e.kind) }}{% if e.detail %} <span class="muted">{{ details[e.id] }}</span>{% endif %}</td></tr>{% endfor %}
 </table>
+</div>
 {% endblock %}

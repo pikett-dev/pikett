@@ -237,6 +237,7 @@ async def test_a_rollback_of_an_application_that_is_not_listed_asks_coolify_noth
         await analysis_row(sessions, **fields), "C1", "ts-1"
     )
     assert await all_jobs(sessions) == [] and chat.messages == [] and source.asked == []
+    assert chat.replies == []  # Coolify was never asked, so no misleading note about it
 
 
 async def test_the_same_analysis_is_offered_once(service, sessions, approvals, chat) -> None:

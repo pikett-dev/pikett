@@ -148,7 +148,9 @@ class RunbookApprovals:
                 found = await redeploy_target(self._deployments, params["application"]) if listed else None
                 if found is None:
                     log.warning("proposal of analysis %s not offered: no target commit could be told", analysis.id)
-                    await self._tell(channel, thread_ts, "actions.no_target", title=book.text("title", "en"))
+                    if listed:  # for an application that is not on the list, Coolify was never asked
+                        title = book.text("title", self._locale.language)
+                        await self._tell(channel, thread_ts, "actions.no_target", title=title)
                     return
                 params["current"], params["commit"] = found
             await self._jobs.cancel_proposals(analysis.incident_id, "a newer proposal replaced it")

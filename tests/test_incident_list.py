@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 from app.models import Incident
-from app.web.incident_list import PAGE_SIZE, first_label
+from app.web.incident_list import PAGE_SIZE, SERVICE_LABELS, first_label
 from tests.fakes import ALICE, BOB, START, Clock, FakeChat, FakePager
 
 NOW = datetime.now(UTC)
@@ -117,3 +117,5 @@ def test_a_bad_page_number_is_refused(client, page) -> None:
 def test_host_and_service_come_from_the_first_label_that_is_set() -> None:
     assert first_label({"instance": "node-1", "host": ""}, ("host", "instance")) == "node-1"
     assert first_label({}, ("host",)) == ""
+    # A scrape job (`job="node"`) names a collector, not the service that is affected.
+    assert first_label({"job": "node"}, SERVICE_LABELS) == ""

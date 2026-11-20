@@ -9,3 +9,5 @@ def test_table_cells_wrap_long_unbroken_text_so_the_page_does_not_scroll_sideway
     css = (TEMPLATES / "base.html").read_text()
 
     assert "td code { overflow-wrap: anywhere; }" in css
+    assert ".detail td { overflow-wrap: anywhere; }" in css  # prose cells of the incident page: long URLs
+    assert '<div class="detail">' in (TEMPLATES / "incident.html").read_text()
