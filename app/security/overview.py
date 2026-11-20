@@ -49,6 +49,7 @@ class CheckRow:
     group: str = ""
     strip: tuple[tuple[date, str], ...] = ()  # one state per day, oldest first
     name: str = ""  # the check's class name, the key of its help text
+    awaiting_reports: bool = False  # it reads host reports and none has ever arrived: a collector is not set up yet
 
     @property
     def headline(self) -> str:
@@ -90,9 +91,10 @@ async def _lines(locale: Locale, check: Check, now: datetime) -> list[str]:
 
 async def _cadence_and_state(
     locale: Locale, session: AsyncSession, check: Check, now: datetime, started: datetime
-) -> tuple[str, str, datetime | None, list[str]]:
+) -> tuple[str, str, datetime | None, list[str], bool]:
     """How often the check runs, how fresh its newest run is, and extra lines for a failed run."""
     seen: list[datetime] = []
+    reports_arrived = False
     cadence: list[str] = []
     state = OK
     extra: list[str] = []
@@ -111,6 +113,7 @@ async def _cadence_and_state(
         cadence.append(locale.t("web.cadence.report", hosts=", ".join(kind.hosts)))
         for host in kind.hosts:
             row = newest.get(host)
+            reports_arrived = reports_arrived or row is not None
             judge(row.received_at if row else None, kind.max_age)
     for job in check.scheduled():
         run = await session.scalar(select(OpsRun).where(OpsRun.name == job.name).order_by(OpsRun.started_at.desc()))
@@ -126,7 +129,8 @@ async def _cadence_and_state(
     if saved is not None:
         cadence.append(locale.t("web.cadence.half_hourly"))
         judge(saved.updated_at, BACKUP_MAX_AGE)
-    return ", ".join(cadence) or locale.t("web.cadence.events"), state, max(seen) if seen else None, extra
+    awaiting = bool(check.report_kinds()) and not reports_arrived
+    return ", ".join(cadence) or locale.t("web.cadence.events"), state, max(seen) if seen else None, extra, awaiting
 
 
 def _day(moment: datetime, tz: ZoneInfo) -> date:
@@ -200,7 +204,7 @@ async def build(
         name = type(check).__name__
         lines = await _lines(locale, check, now)
         async with sessions() as session:
-            cadence, state, last, extra = await _cadence_and_state(locale, session, check, now, started)
+            cadence, state, last, extra, awaiting = await _cadence_and_state(locale, session, check, now, started)
             strip = await _strip(session, check, now, locale.tz)
         lines = extra + lines
         rows.append(
@@ -214,6 +218,7 @@ async def build(
                 group=GROUP_OF.get(name, OTHER_GROUP),
                 strip=strip,
                 name=name,
+                awaiting_reports=awaiting,
             )
         )
     return rows

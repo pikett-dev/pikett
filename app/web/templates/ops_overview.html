@@ -18,6 +18,16 @@
   {% endfor %}
 </ul>
 {% endif %}
+{% if setup %}
+<h2>{{ t('web.overview.setup') }}</h2>
+<p class="muted">{{ t('web.overview.setup_lead') }}</p>
+<ul class="attn setup">
+  {% for a in setup %}
+  <li class="{{ a.state }}">{{ icon(a.state, 20) }}
+    <div><a href="{{ a.href }}">{{ a.title }}</a>{% if a.reason %}<div class="muted">{{ a.reason }}</div>{% endif %}</div></li>
+  {% endfor %}
+</ul>
+{% endif %}
 
 <h2>{{ t('web.overview.checks') }}</h2>
 {% for title, items in groups %}

@@ -508,7 +508,7 @@ def test_off_is_not_a_problem_on_the_start_page_and_is_not_counted_as_running():
 
     row = overview.CheckRow(label="OSV", state=overview.OFF, last_run=None, cadence="", lines=["off"], jobs=[])
 
-    assert activity._attention(EN, [row], []) == []
+    assert activity._attention(EN, [row], []) == ([], [])
     assert activity._hero(EN, [], 0)[2] == "No checks are set up."
 
 

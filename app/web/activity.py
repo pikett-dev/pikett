@@ -40,8 +40,22 @@ class Attention:
     href: str
 
 
-def _attention(locale: Locale, rows: list[CheckRow], incidents: list[Incident]) -> list[Attention]:
-    items = [
+def is_setup_gap(row: CheckRow) -> bool:
+    """A check that has never delivered anything and is flagged for it: a report that never came, a job that never ran.
+    A check that reads host reports counts too while none has ever arrived, even when its own job has run.
+
+    On a fresh install that is not a problem but a step still to do (install the collector, set a token), so it is
+    listed apart from what needs a person now. A check that ran before and stopped is a real problem."""
+    return row.state in (checks_overview.OVERDUE, checks_overview.WARN) and (
+        row.last_run is None or row.awaiting_reports
+    )
+
+
+def _attention(
+    locale: Locale, rows: list[CheckRow], incidents: list[Incident]
+) -> tuple[list[Attention], list[Attention]]:
+    """(what needs a person now, setup that is still incomplete)."""
+    needs = [
         Attention(
             "problem" if incident.severity == "P1" else "warn",
             f"{incident.severity}: {incident.title}",
@@ -50,16 +64,24 @@ def _attention(locale: Locale, rows: list[CheckRow], incidents: list[Incident]) 
         )
         for incident in incidents
     ]
+    setup: list[Attention] = []
     for index, row in enumerate(rows):
-        if row.state in ATTENTION:
-            reason = row.headline if row.state != checks_overview.OVERDUE else locale.t("web.overview.overdue_reason")
-            items.append(Attention(ATTENTION[row.state], row.label, reason, f"#check-{index}"))
-    return items
+        if row.state not in ATTENTION:
+            continue
+        if is_setup_gap(row):
+            reason = row.headline if row.state == checks_overview.WARN and row.headline else None
+            setup.append(Attention("new", row.label, reason or locale.t("web.overview.never_run"), f"#check-{index}"))
+            continue
+        reason = row.headline if row.state != checks_overview.OVERDUE else locale.t("web.overview.overdue_reason")
+        needs.append(Attention(ATTENTION[row.state], row.label, reason, f"#check-{index}"))
+    return needs, setup
 
 
-def _hero(locale: Locale, items: list[Attention], total: int) -> tuple[str, str, str]:
-    """The state, the sentence, and the line under it."""
+def _hero(locale: Locale, items: list[Attention], total: int, setup: int = 0) -> tuple[str, str, str]:
+    """The state, the sentence, and the line under it. `setup` counts the steps of an install that is not finished."""
     if not items:
+        if setup:
+            return "ok", locale.t("web.hero.ok"), locale.t("web.hero.setup", n=setup)
         lead = locale.t("web.hero.lead", n=total) if total else locale.t("web.overview.no_checks")
         return "ok", locale.t("web.hero.ok"), lead
     urgent = any(item.state == "problem" for item in items)
@@ -135,13 +157,15 @@ async def overview(request: Request) -> HTMLResponse:
             ).all()
         )
         recent = await timeline.load(locale, session, now, period="7d", limit=RECENT, people=people_names(request))
-    items = _attention(locale, rows, incidents)
-    state, headline, lead = _hero(locale, items, sum(row.state != checks_overview.OFF for row in rows))
+    items, setup = _attention(locale, rows, incidents)
+    running = sum(row.state not in (checks_overview.OFF, checks_overview.NEW) and not is_setup_gap(row) for row in rows)
+    state, headline, lead = _hero(locale, items, running, len(setup))
     context = {
         "hero_state": state,
         "headline": headline,
         "lead": lead,
         "attention": items,
+        "setup": setup,
         "groups": _grouped(locale, rows),
         "budget": budget,
         "agent_on": agent is not None,
