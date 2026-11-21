@@ -328,6 +328,7 @@ Upgrade, backup and uninstall are described in [docs/operating.md](docs/operatin
 - **Two languages.** English and German (`LANGUAGE`). A new language needs a `locales/<code>.json` in `app/i18n/` (a test checks that it has the same keys and placeholders as `en.json`), an entry in `LANGUAGES` in `app/i18n/catalog.py` and in the `language` setting in `app/config.py`.
 - **Bitbucket only** for diffs, OSV scans and fix pull requests. GitHub and GitLab adapters are open.
 - **Slack only** for threads and approvals; ntfy is the pager.
+- **Open to-do: a provider for the call channel.** The escalation chain can step to `"channel": "call"`, but Pikett ships no phone or SMS provider: it posts a small JSON object to `CALL_WEBHOOK_URL` and a bridge you run does the rest (see `docs/operating.md`, "The call channel of the escalation chain"). Which provider to support, and whether to ship an example bridge, is not decided yet. Until then a step with the channel `call` needs your own bridge, and a person without a phone number is paged by push.
 - **Debian/Ubuntu with systemd** on the servers (apt, unattended-upgrades, needrestart, Lynis).
 - **Anthropic only** for the analyst; the model sits behind a port (`app/agent/llm.py`), other providers are possible.
 - Pikett asks Coolify for the last 20 deploys per application and the analyst's tool shows at most 10 per time window; applications with the same name in several Coolify environments are counted together.
