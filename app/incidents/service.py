@@ -696,6 +696,13 @@ class IncidentService:
             await self._refresh_message(incident, now)
             return True
 
+    async def incident_of_message(self, channel: str, ts: str) -> int | None:
+        """The incident whose Slack message is this one (the thread a question was asked in), or None."""
+        async with self._sessions() as session:
+            return await session.scalar(
+                select(Incident.id).where(Incident.slack_channel == channel, Incident.slack_ts == ts)
+            )
+
     async def acknowledge(self, incident_id: int, user_id: str) -> bool:
         async def change(incident: Incident, session: AsyncSession, now: datetime) -> None:
             if incident.acked_at is None:

@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -20,16 +21,19 @@ from app.notify.blocks import (
     ANALYZE_ACTION,
     ANALYZE_DEEP_ACTION,
     FEEDBACK_ACTIONS,
+    MORE_ACTION,
     fallback_text,
     incident_blocks,
 )
 from app.notify.commands import Commands
+from app.notify.home import HomeView
 from app.security.reboot import ACTION_ID as REBOOT_ACTION
 from app.security.reboot import RebootQuestions
 
 log = logging.getLogger(__name__)
 
 _ANALYZE = {ANALYZE_ACTION: False, ANALYZE_DEEP_ACTION: True}  # action id -> deep (Opus)
+_MENTION = re.compile(r"<@[A-Z0-9]+>")
 _SILENCE = {"incident_silence_1h": timedelta(hours=1), "incident_silence_24h": timedelta(hours=24)}
 
 
@@ -63,6 +67,23 @@ class ButtonActions:
         else:
             return self._locale.t("errors.unknown_action")
         return None if done else self._locale.t("errors.incident_closed")
+
+    async def handle_mention(self, user_id: str, channel: str, thread_ts: str, text: str) -> str:
+        """`@Pikett <question>` in the thread of an incident: start an analysis that answers it. Returns the reply."""
+        if user_id not in self._allowed:
+            return self._locale.t("errors.not_allowed")
+        if self.service is None:
+            return self._locale.t("errors.starting")
+        incident_id = await self.service.incident_of_message(channel, thread_ts) if thread_ts else None
+        if incident_id is None:
+            return self._locale.t("mention.not_in_thread")
+        question = _MENTION.sub("", text).strip()
+        if not question:
+            return self._locale.t("mention.empty")
+        if self.analysis is None:
+            return self._locale.t("errors.analysis_off")
+        error = await self.analysis.request(incident_id, user_id, question=question)
+        return error or self._locale.t("mention.working")
 
     async def handle_command(self, user_id: str, text: str) -> str:
         """`/pikett <text>`: the answer for the person who typed it."""
@@ -117,7 +138,9 @@ class SlackNotifier:
         *,
         locale: Locale,
         with_analysis: bool = False,
+        home: HomeView | None = None,
     ) -> None:
+        self._home = home
         self._locale = locale
         self._app = AsyncApp(token=bot_token.get_secret_value())
         self._handler = AsyncSocketModeHandler(self._app, app_token.get_secret_value())
@@ -126,10 +149,13 @@ class SlackNotifier:
         self._actions = actions
         self._oncall_text = oncall_text
         self._with_analysis = with_analysis
+        self._app.event("app_home_opened")(self._on_home_opened)
+        self._app.event("app_mention")(self._on_mention)
         self._app.command("/oncall")(self._on_oncall)
         self._app.command("/pikett")(self._on_pikett)
         for action_id in ("incident_ack", *_ANALYZE, *_SILENCE):
             self._app.action(action_id)(self._on_button)
+        self._app.action(MORE_ACTION)(self._on_more)
         self._app.action(REBOOT_ACTION)(self._on_reboot_button)
         self._app.action(RUNBOOK_ACTION)(self._on_runbook_button)
         self._app.action(FIXPR_ACTION)(self._on_fixpr_button)
@@ -141,6 +167,21 @@ class SlackNotifier:
 
     async def stop(self) -> None:
         await self._handler.close_async()  # type: ignore[no-untyped-call]
+
+    async def _on_home_opened(self, event: dict[str, Any], client: Any) -> None:
+        if self._home is None or event.get("tab") != "home":
+            return
+        try:
+            await client.views_publish(user_id=event["user"], view=await self._home.build())
+        except Exception:
+            log.exception("publishing the App Home failed")
+
+    async def _on_mention(self, event: dict[str, Any], say: Any) -> None:
+        thread = str(event.get("thread_ts") or "")
+        reply = await self._actions.handle_mention(
+            str(event.get("user", "")), str(event.get("channel", "")), thread, str(event.get("text", ""))
+        )
+        await say(text=reply, thread_ts=thread or str(event["ts"]))
 
     async def _on_oncall(self, ack: Any) -> None:
         await ack(self._oncall_text())
@@ -157,6 +198,22 @@ class SlackNotifier:
         if error:
             await respond(text=error, response_type="ephemeral", replace_original=False)
         elif action["action_id"] in _ANALYZE:
+            text = self._locale.t("slack.analysis_running")
+            await respond(text=text, response_type="ephemeral", replace_original=False)
+
+    async def _on_more(self, ack: Any, body: dict[str, Any], respond: Any) -> None:
+        """The menu under an incident: the chosen option is `<action id>:<incident id>`."""
+        await ack()
+        action_id, _, incident = str(body["actions"][0]["selected_option"]["value"]).rpartition(":")
+        if action_id not in (*_SILENCE, *_ANALYZE) or not incident.isdecimal():
+            await respond(
+                text=self._locale.t("errors.unknown_action"), response_type="ephemeral", replace_original=False
+            )
+            return
+        error = await self._actions.handle(body["user"]["id"], action_id, int(incident))
+        if error:
+            await respond(text=error, response_type="ephemeral", replace_original=False)
+        elif action_id in _ANALYZE:
             text = self._locale.t("slack.analysis_running")
             await respond(text=text, response_type="ephemeral", replace_original=False)
 

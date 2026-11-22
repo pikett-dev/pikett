@@ -65,6 +65,9 @@ def _attempts_used(runs: list[IncidentAnalysis]) -> bool:
     return len(automatic) - interrupted >= MAX_AUTO_ATTEMPTS or interrupted >= MAX_AUTO_ATTEMPTS
 
 
+MAX_QUESTION = 600
+
+
 class AnalysisService:
     def __init__(
         self,
@@ -130,7 +133,9 @@ class AnalysisService:
         except Exception:
             log.exception("asking for feedback failed, retrying on the next tick")
 
-    async def request(self, incident_id: int, requested_by: str, *, deep: bool = False) -> str | None:
+    async def request(
+        self, incident_id: int, requested_by: str, *, deep: bool = False, question: str = ""
+    ) -> str | None:
         """Starts an analysis in the background, on the deep model when `deep`, else on the analyst's default.
 
         Returns a reason (in the configured language) when none was started, else None.
@@ -139,9 +144,9 @@ class AnalysisService:
         """
         if (await self._budget.status()).exhausted:
             return self._locale.t("errors.budget_used")
-        return await self._start(incident_id, requested_by, self._deep_model if deep else None)
+        return await self._start(incident_id, requested_by, self._deep_model if deep else None, question[:MAX_QUESTION])
 
-    async def _start(self, incident_id: int, requested_by: str, model: str | None) -> str | None:
+    async def _start(self, incident_id: int, requested_by: str, model: str | None, question: str = "") -> str | None:
         async with self._sessions() as session:
             incident = await session.get(Incident, incident_id)
             if incident is None:
@@ -161,6 +166,7 @@ class AnalysisService:
                 started_at=incident.started_at,
                 labels=dict(incident.labels),
                 annotations=dict(incident.annotations),
+                question=question,
             )
             row = IncidentAnalysis(
                 incident_id=incident_id, requested_by=requested_by, status="running", started_at=self._clock()

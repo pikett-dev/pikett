@@ -18,7 +18,6 @@ SLACK_SCOPES = (
     "chat:write",
     "commands",
     "app_mentions:read",  # questions in an incident thread (@Pikett ...)
-    "users:read",
 )
 SLACK_EVENTS = ("app_home_opened", "app_mention")
 

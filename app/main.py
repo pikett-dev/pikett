@@ -39,6 +39,7 @@ from app.logmask import mask_tokens_in_access_logs
 from app.models import IncidentAnalysis
 from app.notify.base import ChatNotifier, Pager
 from app.notify.call import WebhookCallPager
+from app.notify.home import HomeView
 from app.notify.ntfy import NtfyPager
 from app.notify.oncall_command import OnCallCommands
 from app.notify.router import ChannelPager
@@ -117,6 +118,7 @@ def create_app(
                     lambda: oncall.describe(clock()),
                     locale=locale,
                     with_analysis=agent is not None,
+                    home=HomeView(sessions, lambda: oncall.describe(clock()), locale, settings.base_url),
                 )
             log_notifier = LogNotifier()
             active_chat: ChatNotifier = chat or slack or log_notifier
@@ -134,6 +136,8 @@ def create_app(
 
             windows = SilenceService(sessions, clock)
             actions.commands.windows = windows
+            actions.commands.sessions = sessions
+            actions.commands.base_url = settings.base_url
             actions.commands.oncall = OnCallCommands(oncall_store, oncall, locale, clock, anchor)
             service = IncidentService(
                 sessions,
@@ -220,6 +224,7 @@ def create_app(
             action_signals = Signals(sessions, service, clock)
             approvals = RunbookApprovals(sessions, action_jobs, active_chat, clock, locale=locale, deployments=changes)
             actions.approvals = approvals
+            actions.commands.approvals = approvals
             fix_prs = FixPullRequests(
                 sessions,
                 HttpBitbucket(client, settings.bitbucket_write_tokens),

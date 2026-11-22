@@ -170,6 +170,23 @@ class RunbookApprovals:
             return
         await self._post(job, book, channel, thread_ts)
 
+    async def propose_to_ops(self, runbook: str, params: dict[str, Any], host: str, user_id: str) -> str | None:
+        """`/pikett run`: a person asks for a runbook. It becomes a proposal with an approval button in the ops
+        channel like any other; nothing runs before someone presses it. Returns an error text, or None."""
+        try:
+            book = self._jobs.catalog.get(runbook)
+            job = await self._jobs.propose(runbook, params, host, f"<@{user_id}>")
+        except (ActionError, CatalogError) as error:
+            return str(error)
+        text, blocks = message(self._locale, job, book, self._jobs.applications.get(job.host))
+        try:
+            channel, ts = await self._chat.post_ops_message(text, blocks)
+        except Exception:
+            log.exception("posting the approval button of job %s failed", job.id)
+            return self._locale.t("errors.post_failed")
+        await self._remember(job.id, self._state(job), channel, ts)
+        return None
+
     async def _tell(self, channel: str, thread_ts: str, key: str, **values: str) -> None:
         """A short line in the thread; a failed post is only logged."""
         try:

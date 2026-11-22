@@ -295,3 +295,11 @@ async def test_a_crash_is_logged_without_the_raw_message(caplog):
     with caplog.at_level("ERROR"):
         await broken.run(INCIDENT)
     assert "RuntimeError" in caplog.text and "example.at" not in caplog.text
+
+
+def test_a_question_from_the_thread_is_part_of_the_incident_text_and_marked_as_text() -> None:
+    with_question = IncidentContext(**{**INCIDENT.__dict__, "question": "did the last deploy change anything?"})
+
+    assert "Question from the person handling this incident" in with_question.describe()
+    assert "did the last deploy change anything?" in with_question.describe()
+    assert "Question" not in INCIDENT.describe()
