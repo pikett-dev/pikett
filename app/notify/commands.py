@@ -75,7 +75,9 @@ class Commands:
             return t("errors.actions_off")
         if len(words) < 2 or "=" in words[0] or "=" in words[1]:
             return t("command.run.usage")
-        params = dict(word.split("=", 1) for word in words[2:] if "=" in word)
+        if any("=" not in word for word in words[2:]):
+            return t("command.run.usage")
+        params = dict(word.split("=", 1) for word in words[2:])
         error = await self.approvals.propose_to_ops(words[0], params, words[1], user_id)
         return escape(error) if error else t("command.run.proposed", runbook=words[0], host=words[1])
 

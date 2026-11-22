@@ -318,6 +318,7 @@ def create_app(
     app.state.locale = locale
     app.state.settings = settings
     app.state.trust_tailscale_headers = settings.web_trust_tailscale_headers
+    app.state.curve_cache = {}
     app.state.web_users = dict(settings.web_users)
     app.state.trusted_proxies = set(settings.web_trusted_proxies)
     app.state.web_actions = settings.web_actions

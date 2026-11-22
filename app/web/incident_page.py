@@ -30,7 +30,6 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 CURVE_TTL = 30.0  # seconds; the live fragment is polled, the metric source should not be
 CURVE_CACHE_MAX = 64
-_curve_cache: dict[int, tuple[float, Curve | None]] = {}
 
 
 def named(text: str, people: dict[str, str]) -> str:
@@ -53,13 +52,15 @@ async def _curve(request: Request, incident: Incident, expression: str, now: dat
     source: CurveSource | None = getattr(request.app.state, "curve", None)
     if source is None or not expression:
         return None
-    cached = _curve_cache.get(incident.id)
+    cache: dict[tuple[int, str], tuple[float, Curve | None]] = request.app.state.curve_cache
+    key = (incident.id, expression)
+    cached = cache.get(key)
     if cached and time.monotonic() - cached[0] < CURVE_TTL:
         return cached[1]
     curve = await source.for_incident(expression, dict(incident.labels), incident.started_at, incident.resolved_at, now)
-    if len(_curve_cache) >= CURVE_CACHE_MAX:
-        _curve_cache.pop(next(iter(_curve_cache)))
-    _curve_cache[incident.id] = (time.monotonic(), curve)
+    if len(cache) >= CURVE_CACHE_MAX:
+        cache.pop(next(iter(cache)))
+    cache[key] = (time.monotonic(), curve)
     return curve
 
 

@@ -833,5 +833,5 @@
   "home.hint": "`/pikett status` zeigt das in jedem Kanal. Alles Weitere steht auf <{url}|der Webseite>. Stelle in einem Incident-Thread mit @Pikett eine Frage.",
   "mention.not_in_thread": "Frag mich im Thread eines Incidents, dann weiß ich, welchen du meinst.",
   "mention.empty": "Schreib deine Frage hinter die Erwähnung, zum Beispiel `@Pikett hat der letzte Deploy etwas geändert?`",
-  "mention.working": "Ich schaue nach. Die Antwort kommt in diesem Thread. Ist das Tagesbudget aufgebraucht, läuft sie mit dem günstigeren Modell."
+  "mention.working": "Ich schaue nach. Die Antwort kommt in diesem Thread."
 }

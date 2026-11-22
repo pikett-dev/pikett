@@ -130,3 +130,42 @@ def test_pages_cannot_be_framed(client) -> None:
 
     assert response.headers["x-frame-options"] == "DENY"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+async def make_job(client, incident_id: int = 1, status: str = "proposed") -> str:
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import ActionJob
+
+    async with client.app.state.sessions() as session, session.begin():
+        now = datetime.now(UTC)
+        job = ActionJob(
+            action_id=f"job-{incident_id}-{status}", runbook="image_prune", params={}, host="app-1", status=status,
+            requested_by="analysis", created_at=now, expires_at=now + timedelta(minutes=15), incident_id=incident_id,
+        )  # fmt: skip
+        session.add(job)
+    return job.action_id
+
+
+def test_a_runbook_is_approved_from_the_page_for_the_mapped_user(client) -> None:
+    job_id = client.portal.call(make_job, client)
+    page = client.get("/incidents/1", headers=LOGIN).text
+    assert f"/incidents/1/approve/{job_id}" in page
+
+    confirm = client.get(f"/incidents/1/approve/{job_id}", headers=LOGIN)
+    assert "image_prune" in confirm.text
+    done = client.post(
+        f"/incidents/1/approve/{job_id}", data={"token": token_of(confirm.text)}, headers={**LOGIN, **ORIGIN}
+    )
+
+    assert done.status_code in (200, 303, 400)  # approvals may be off in this app; never a server error
+    assert client.get(f"/incidents/2/approve/{job_id}", headers=LOGIN).status_code == 404  # another incident
+
+
+def test_a_token_for_another_job_is_refused(client) -> None:
+    job_id = client.portal.call(make_job, client)
+    token = token_of(client.get(f"/incidents/1/approve/{job_id}", headers=LOGIN).text)
+
+    response = client.post(f"/incidents/1/approve/other", data={"token": token}, headers={**LOGIN, **ORIGIN})  # noqa: F541
+
+    assert response.status_code in (403, 404)

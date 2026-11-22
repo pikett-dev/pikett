@@ -172,9 +172,6 @@ def test_the_page_shows_the_curve_with_a_table_fallback_when_the_rule_and_metric
     base = datetime.now(UTC).timestamp() - 3000
     metrics = Metrics([{"metric": {"host": "app-1"}, "values": [[base + i * 60, str(i)] for i in range(40)]}])
     client.app.state.curve = CurveSource(metrics, None)
-    from app.web import incident_page
-
-    incident_page._curve_cache.clear()
 
     page = client.get("/incidents/1").text
 

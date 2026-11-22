@@ -833,5 +833,5 @@
   "home.hint": "`/pikett status` shows this in any channel. Everything else is on <{url}|the web page>. Ask a question in an incident thread with @Pikett.",
   "mention.not_in_thread": "Ask me inside the thread of an incident, then I know which one you mean.",
   "mention.empty": "Write your question after the mention, for example `@Pikett did the last deploy change anything?`",
-  "mention.working": "I am looking into it. The answer follows in this thread. If the daily budget is used up, it runs on the cheaper model."
+  "mention.working": "I am looking into it. The answer follows in this thread."
 }

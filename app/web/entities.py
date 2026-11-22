@@ -88,11 +88,11 @@ async def _page(request: Request, entity: Entity) -> HTMLResponse:
     return render(request, "entity.html", context)
 
 
-@router.get("/servers/{name}", response_class=HTMLResponse)
+@router.get("/servers/{name:path}", response_class=HTMLResponse)
 async def server_page(name: str, request: Request) -> HTMLResponse:
     return await _page(request, Entity("server", name[:MAX_NAME], HOST_LABELS))
 
 
-@router.get("/services/{name}", response_class=HTMLResponse)
+@router.get("/services/{name:path}", response_class=HTMLResponse)
 async def service_page(name: str, request: Request) -> HTMLResponse:
     return await _page(request, Entity("service", name[:MAX_NAME], SERVICE_LABELS))

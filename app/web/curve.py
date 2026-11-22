@@ -61,7 +61,7 @@ def split_threshold(expression: str) -> tuple[str, float | None]:
     """`node_load1 > 4` -> (`node_load1`, 4.0). An expression that does not end in a comparison with a number is
     returned as it is, without threshold."""
     match = _THRESHOLD.match(expression.strip())
-    if match and "(" not in match["value"]:
+    if match:
         return match["base"], float(match["value"])
     return expression.strip(), None
 
@@ -208,7 +208,8 @@ class CurveSource:
             return []
         try:
             found, _ = await self._changes.deployments()
-        except SourceError:
+        except Exception:  # markers are a bonus: the curve stays
+            log.warning("could not read the deploys for the curve", exc_info=True)
             return []
         return [
             (d.finished_at or d.created_at, f"{d.service} {d.commit[:7]}".strip())

@@ -47,3 +47,11 @@ def test_the_setup_page_lists_the_steps_and_never_a_secret(database_url, session
     assert "app_mentions:read" in page and "app_mention" in page
     assert "a-secret-token" not in page
     assert page.count("Done") >= 2  # the alert token and the on-call people
+
+
+def test_a_service_name_with_a_slash_has_a_page(database_url, sessions) -> None:
+    alert = {**PLACED, "labels": {**PLACED["labels"], "service.name": "acme/api"}}
+    settings = Settings(database_url=database_url, oncall_people=[ALICE, BOB])
+    with TestClient(create_app(settings, chat=FakeChat(), pager=FakePager(), clock=Clock(START))) as client:
+        client.post("/api/v2/alerts", json=[alert])
+        assert 'href="/incidents/1"' in client.get("/services/acme/api").text
