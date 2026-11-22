@@ -63,6 +63,14 @@
     .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
     .actions form, form.actions { margin: 16px 0 0; }
     @media (max-width: 560px) { .actions .btn { flex: 1 1 calc(50% - 10px); } .actions .btn.primary:first-child:nth-last-child(odd) { flex-basis: 100%; } }
+    nav.links { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+    .top a.nav { min-height: 44px; display: inline-flex; align-items: center; }
+    @media (max-width: 560px) { nav.links { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; gap: 20px; } .curve-svg .axis { font-size: 20px; } }
+    .curve-svg .axis { font-size: 10px; }
+    h1.page, .detail > h1 { margin-top: 24px; margin-bottom: 12px; }
+    .step summary { cursor: pointer; } .step summary strong { color: var(--fg); }
+    .step summary::before { content: "▸"; color: var(--muted); } .step details[open] > summary::before { content: "▾"; }
+    .key-band::before { opacity: 1; } details.analysis > summary, details.more > summary { min-height: 44px; display: flex; align-items: center; }
     .small { font-size: .88rem; }
     ol.steps { list-style: none; padding: 0; margin: 16px 0; } .step summary { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; min-height: 32px; }
     .notice { background: var(--surface); border: 1px solid var(--ok); border-radius: var(--r); padding: 10px 14px; margin: 0 0 12px; }
@@ -82,7 +90,7 @@
     .tl .ev-mark { padding-top: 2px; }
     @media (max-width: 560px) { dl.facts.sum-facts { grid-template-columns: 1fr; gap: 0; } dl.sum-facts dd { margin-bottom: 8px; } }
     figure.curve { margin: 0; } .curve-svg { width: 100%; height: auto; display: block; }
-    .curve-svg .grid { stroke: var(--line); stroke-width: 1; } .curve-svg .axis { fill: var(--muted); font-size: 10px; }
+    .curve-svg .grid { stroke: var(--line); stroke-width: 1; } .curve-svg .axis { fill: var(--muted); }
     .curve-svg .band { fill: var(--bad); opacity: .08; } .curve-svg .start { stroke: var(--bad); stroke-width: 1.5; }
     .curve-svg .threshold { stroke: var(--serious); stroke-width: 1.5; stroke-dasharray: 6 4; }
     .curve-svg .line { stroke-width: 2; stroke-linejoin: round; } .curve-svg .l0 { stroke: var(--accent); } .curve-svg .l1 { stroke: var(--muted); stroke-dasharray: 2 3; } .curve-svg .l2 { stroke: var(--muted); stroke-dasharray: 8 3; }
@@ -110,6 +118,7 @@
     details { margin-top: 8px; } summary { cursor: pointer; color: var(--accent); font-size: .92rem; }
     details ul { margin: 8px 0 0; padding-left: 20px; }
     .check-foot { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 12px; font-size: .88rem; color: var(--muted); }
+    svg.strip { max-width: 100%; height: auto; }
     .strip .c-ok { fill: var(--c-ok); } .strip .c-failed { fill: var(--c-failed); }
     .strip .c-partial { fill: var(--c-ok); opacity: .45; } .strip .c-none { fill: none; stroke: var(--c-none); stroke-width: 1.5; }
 
@@ -145,6 +154,7 @@
 <body><main>
 <header class="top">
   <a class="brand" href="/ops"><img class="brand-icon" src="/static/pikett-icon.svg" alt="" width="24" height="24">{{ BRAND }}{% if VERSION %} <span class="brand-version">v{{ VERSION }}</span>{% endif %}</a>
+  <nav class="links" aria-label="{{ BRAND }}">
   <a class="nav" href="/ops"{% if nav == 'ops' %} aria-current="page"{% endif %}>{{ t('web.nav.overview') }}</a>
   <a class="nav" href="/ops/history"{% if nav == 'history' %} aria-current="page"{% endif %}>{{ t('web.nav.history') }}</a>
   <a class="nav" href="/ops/help"{% if nav == 'help' %} aria-current="page"{% endif %}>{{ t('web.nav.help') }}</a>
@@ -152,6 +162,7 @@
   <a class="nav" href="/oncall"{% if nav == 'oncall' %} aria-current="page"{% endif %}>{{ t('web.nav.oncall') }}</a>
   <a class="nav" href="/setup"{% if nav == 'setup' %} aria-current="page"{% endif %}>{{ t('web.nav.setup') }}</a>
   <a class="nav" href="/silences"{% if nav == 'silences' %} aria-current="page"{% endif %}>{{ t('web.nav.silences') }}</a>
+  </nav>
 </header>
 {% block content %}{% endblock %}</main></body>
 </html>

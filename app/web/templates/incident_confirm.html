@@ -4,7 +4,7 @@
 {% block content %}
 <div class="detail">
 <p class="crumbs"><a href="/incidents/{{ incident.id }}">{{ incident.title }}</a></p>
-<h1>{{ t('web.actions.confirm_title') }}</h1>
+<h1>{{ t('web.actions.button.' ~ name) }}?</h1>
 {% if error %}<p class="P1" role="alert">{{ error }}</p>{% endif %}
 <div class="card">
   <p>{{ t('web.actions.confirm.' ~ name, runbook=job.runbook if job else '', host=job.host if job else '') }}</p>

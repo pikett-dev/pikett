@@ -775,7 +775,7 @@
   "web.entity.none_open": "Nothing is open.",
   "web.entity.muted": "Muted",
   "web.entity.recent": "Earlier incidents, last {days} days",
-  "web.entity.none_recent": "No incidents in the last {days} days.",
+  "web.entity.none_recent": "No closed incidents in the last {days} days.",
   "web.entity.more": "{n} more are on the incident list.",
   "web.entity.runbooks": "Runbooks on this server",
   "web.setup.title": "Setup",

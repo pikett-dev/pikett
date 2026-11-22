@@ -775,7 +775,7 @@
   "web.entity.none_open": "Nichts ist offen.",
   "web.entity.muted": "Stumm geschaltet",
   "web.entity.recent": "Frühere Incidents, letzte {days} Tage",
-  "web.entity.none_recent": "Keine Incidents in den letzten {days} Tagen.",
+  "web.entity.none_recent": "Keine abgeschlossenen Incidents in den letzten {days} Tagen.",
   "web.entity.more": "{n} weitere stehen in der Incident-Liste.",
   "web.entity.runbooks": "Runbooks auf diesem Server",
   "web.setup.title": "Einrichtung",
