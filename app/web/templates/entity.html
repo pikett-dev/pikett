@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "ops_macros.html" as m %}
+{% block title %}{{ entity.name }} · {{ BRAND }}{% endblock %}
+{% block content %}
+<div class="detail">
+<p class="crumbs"><a href="/incidents">{{ t('web.incident.all') }}</a></p>
+<section class="summary card tone-{{ worst }}" aria-labelledby="entity-title">
+  <div class="sum-head"><span class="badge s-{{ worst }}">{{ m.icon(worst, 18) }}<span>{{ t('web.entity.state.' ~ worst) }}</span></span>
+    <span class="sev">{{ t('web.entity.kind.' ~ entity.kind) }}</span></div>
+  <h1 id="entity-title">{{ entity.name }}</h1>
+  <p class="muted sum-line">{{ t('web.entity.lead', open=open | length, days=days) }}</p>
+  {{ m.strip(strip, entity.name) }}
+</section>
+
+<h2>{{ t('web.entity.open') }}</h2>
+{% if open %}<ul class="attn">
+  {% for r in open %}<li class="{{ 'problem' if r.incident.severity == 'P1' else 'warn' }}">{{ m.icon('problem' if r.incident.severity == 'P1' else 'warn', 18) }}
+    <div><a href="/incidents/{{ r.incident.id }}">{{ r.incident.title }}</a>
+      <div class="muted">{{ r.incident.severity }} · {{ t('web.incident.open_for', d=r.duration | duration) }} · {{ t('web.incidents.acked_by', who=people.get(r.acked_by, r.acked_by)) if r.acked_by else t('web.incidents.unacked') }}</div></div></li>{% endfor %}
+</ul>{% else %}<p class="muted">{{ t('web.entity.none_open') }}</p>{% endif %}
+
+{% if muted %}<h2>{{ t('web.entity.muted') }}</h2>
+<table>{% for w in muted %}<tr><td>{% for key, value in w.matchers.items() | sort %}<code>{{ key }}={{ value }}</code> {% endfor %}{% if w.comment %}<div class="muted">{{ w.comment }}</div>{% endif %}</td><td>{{ t('web.incident.muted_until', at=w.ends_at | local) }}</td></tr>{% endfor %}</table>{% endif %}
+
+<h2>{{ t('web.entity.recent', days=days) }}</h2>
+{% if recent %}<table class="incident-list">
+  <thead><tr><th>{{ t('web.incidents.level') }}</th><th>{{ t('web.incidents.alert') }}</th><th>{{ t('web.incidents.started') }}</th><th>{{ t('web.incidents.duration') }}</th></tr></thead>
+  {% for r in recent %}<tr><td class="{{ r.incident.severity }}">{{ r.incident.severity }}</td><td><a href="/incidents/{{ r.incident.id }}">{{ r.incident.title }}</a></td><td>{{ r.incident.started_at | local }}</td><td>{{ r.duration | duration }}</td></tr>{% endfor %}
+</table>{% if more %}<p class="muted small">{{ t('web.entity.more', n=more) }}</p>{% endif %}
+{% else %}<p class="muted">{{ t('web.entity.none_recent', days=days) }}</p>{% endif %}
+
+{% if entity.kind == 'server' and jobs %}<h2>{{ t('web.entity.runbooks') }}</h2>
+<table>{% for job in jobs %}<tr><th>{{ job.created_at | local }}</th><td><strong>{{ job.runbook }}</strong> · {{ job.status }}{% if job.summary %}<div><code>{{ job.summary }}</code></div>{% endif %}{% if job.incident_id %} <a href="/incidents/{{ job.incident_id }}#action-{{ job.id }}">#{{ job.incident_id }}</a>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+</div>
+{% endblock %}

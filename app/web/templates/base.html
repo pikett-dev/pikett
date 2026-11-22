@@ -64,6 +64,7 @@
     .actions form, form.actions { margin: 16px 0 0; }
     @media (max-width: 560px) { .actions .btn { flex: 1 1 calc(50% - 10px); } .actions .btn.primary:first-child:nth-last-child(odd) { flex-basis: 100%; } }
     .small { font-size: .88rem; }
+    ol.steps { list-style: none; padding: 0; margin: 16px 0; } .step summary { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; min-height: 32px; }
     .notice { background: var(--surface); border: 1px solid var(--ok); border-radius: var(--r); padding: 10px 14px; margin: 0 0 12px; }
     .summary { border-left: 6px solid var(--line); }
     .summary.tone-problem { border-left-color: var(--bad); } .summary.tone-warn { border-left-color: var(--serious); } .summary.tone-ok { border-left-color: var(--ok); }
@@ -149,6 +150,7 @@
   <a class="nav" href="/ops/help"{% if nav == 'help' %} aria-current="page"{% endif %}>{{ t('web.nav.help') }}</a>
   <a class="nav" href="/incidents"{% if nav == 'incidents' %} aria-current="page"{% endif %}>{{ t('web.nav.incidents') }}</a>
   <a class="nav" href="/oncall"{% if nav == 'oncall' %} aria-current="page"{% endif %}>{{ t('web.nav.oncall') }}</a>
+  <a class="nav" href="/setup"{% if nav == 'setup' %} aria-current="page"{% endif %}>{{ t('web.nav.setup') }}</a>
   <a class="nav" href="/silences"{% if nav == 'silences' %} aria-current="page"{% endif %}>{{ t('web.nav.silences') }}</a>
 </header>
 {% block content %}{% endblock %}</main></body>

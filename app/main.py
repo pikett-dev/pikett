@@ -48,7 +48,7 @@ from app.oncall_store import OnCallNames, OnCallProvider, OnCallStore
 from app.rules import VmalertRules
 from app.security.signals import Signals
 from app.security.wiring import build_security
-from app.web import incident_actions, legacy, pages, silences
+from app.web import entities, incident_actions, legacy, pages, setup, silences
 from app.web import oncall as oncall_page
 from app.web.curve import CurveSource
 from app.web.templating import STATIC_DIR, build_templates
@@ -302,6 +302,7 @@ def create_app(
     app.add_middleware(BodyLimit)
     app.state.alert_token = settings.alert_token.get_secret_value() if settings.alert_token else None
     app.state.locale = locale
+    app.state.settings = settings
     app.state.trust_tailscale_headers = settings.web_trust_tailscale_headers
     app.state.web_users = dict(settings.web_users)
     app.state.web_actions = settings.web_actions
@@ -319,6 +320,8 @@ def create_app(
     app.include_router(runner_api.router)
     app.include_router(pages.router)
     app.include_router(incident_actions.router)
+    app.include_router(entities.router)
+    app.include_router(setup.router)
     app.include_router(silences.router)
     app.include_router(oncall_page.router)
     app.include_router(legacy.router)
