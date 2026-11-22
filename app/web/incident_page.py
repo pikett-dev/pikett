@@ -1,0 +1,154 @@
+"""The incident page and its live part.
+
+The page answers four things at the top: what is wrong, since when, who has it, what to do next. Under it come the
+curve, the alerts, the AI analyses and one timeline. The part that changes while someone watches is rendered as a
+fragment (`/incidents/{id}/live`) that a small script swaps in; without the script the page is the same, just not
+refreshed.
+"""
+
+import logging
+import re
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.agent.service import AnalysisService
+from app.models import ActionJob, FixPr, Incident, IncidentAlert, IncidentAnalysis, IncidentEvent
+from app.rules import RuleSource
+from app.web import incident_actions
+from app.web.curve import Curve, CurveSource
+from app.web.identity import access
+from app.web.incident_timeline import build as build_timeline
+from app.web.templating import render
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+CURVE_TTL = 30.0  # seconds; the live fragment is polled, the metric source should not be
+CURVE_CACHE_MAX = 64
+_curve_cache: dict[int, tuple[float, Curve | None]] = {}
+
+
+def named(text: str, people: dict[str, str]) -> str:
+    """A timeline detail with the Slack user ids it mentions replaced by names; unknown ids stay as they are."""
+    if not people:
+        return text
+    ids = "|".join(re.escape(user_id) for user_id in sorted(people, key=len, reverse=True))
+    return re.sub(rf"(?<![\w])({ids})(?![\w])", lambda match: people[match.group(1)], text)
+
+
+def recommended_action(analyses: list[IncidentAnalysis]) -> str:
+    """The "do this now" line of the newest finished analysis, or "" when there is none."""
+    for run in analyses:  # newest first
+        if run.status != "failed" and run.analysis and run.analysis.get("immediate_action"):
+            return str(run.analysis["immediate_action"])
+    return ""
+
+
+async def _curve(request: Request, incident: Incident, expression: str, now: datetime) -> Curve | None:
+    source: CurveSource | None = getattr(request.app.state, "curve", None)
+    if source is None or not expression:
+        return None
+    cached = _curve_cache.get(incident.id)
+    if cached and time.monotonic() - cached[0] < CURVE_TTL:
+        return cached[1]
+    curve = await source.for_incident(expression, dict(incident.labels), incident.started_at, incident.resolved_at, now)
+    if len(_curve_cache) >= CURVE_CACHE_MAX:
+        _curve_cache.pop(next(iter(_curve_cache)))
+    _curve_cache[incident.id] = (time.monotonic(), curve)
+    return curve
+
+
+async def load(request: Request, incident_id: int) -> dict[str, Any]:
+    sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
+    async with sessions() as session:
+        incident = await session.get(Incident, incident_id)
+        if incident is None:
+            raise HTTPException(status_code=404, detail=request.app.state.locale.t("web.error.incident_not_found"))
+        events = (
+            await session.scalars(
+                select(IncidentEvent).where(IncidentEvent.incident_id == incident_id).order_by(IncidentEvent.at)
+            )
+        ).all()
+        alerts = (
+            await session.scalars(
+                select(IncidentAlert).where(IncidentAlert.incident_id == incident_id).order_by(IncidentAlert.id)
+            )
+        ).all()
+        analyses = (
+            await session.scalars(
+                select(IncidentAnalysis)
+                .where(IncidentAnalysis.incident_id == incident_id)
+                .order_by(IncidentAnalysis.started_at.desc())
+                .limit(5)
+            )
+        ).all()
+        actions = (
+            await session.scalars(
+                select(ActionJob).where(ActionJob.incident_id == incident_id).order_by(ActionJob.created_at.desc())
+            )
+        ).all()
+        fixes = (
+            await session.scalars(select(FixPr).where(FixPr.incident_id == incident_id).order_by(FixPr.id.desc()))
+        ).all()
+    locale = request.app.state.locale
+    now = datetime.now(UTC)
+    rules: RuleSource | None = getattr(request.app.state, "rules", None)
+    alertname = incident.labels.get("alertname", "")
+    rule = await rules.find(alertname) if rules is not None and alertname else None
+    agent: AnalysisService | None = getattr(request.app.state, "analysis", None)
+    budget = None
+    if agent is not None:
+        try:
+            budget = await agent.budget_status()
+        except Exception:  # the incident itself is more important than the budget line
+            log.exception("could not read the budget for the incident page")
+    people: dict[str, str] = getattr(request.app.state, "people", {})
+    details = {e.id: named(e.detail, people) for e in events}
+    resolved = incident.status == "resolved"
+    oncall = getattr(request.app.state, "oncall", None)
+    on_call = oncall.current.primary(now) if oncall is not None and not resolved else None
+    granted = access(request)
+    return {
+        "people": people,
+        "details": details,
+        "incident": incident,
+        "alertname": alertname,
+        "alerts": alerts if len(alerts) > 1 else [],  # an incident of one alert has nothing to group
+        "rule": rule,
+        "events": events,
+        "analyses": analyses,
+        "budget": budget,
+        "actions": actions,
+        "fixes": fixes,
+        "now": now,
+        "resolved": resolved,
+        "age": (incident.resolved_at or now) - incident.started_at,
+        "on_call": on_call.name if on_call else "",
+        "next_step": recommended_action(list(analyses)),
+        "running": any(run.status == "running" for run in analyses),
+        "proposed": [job for job in actions if job.status == "proposed"],
+        "timeline": build_timeline(locale, events, details, analyses, actions, fixes, people),
+        "curve": await _curve(request, incident, rule.expression if rule else "", now),
+        "access": granted,
+        "agent_on": agent is not None,
+        "nav": "incidents",
+    }
+
+
+@router.get("/incidents/{incident_id}", response_class=HTMLResponse)
+async def incident_detail(incident_id: int, request: Request, done: str = "") -> HTMLResponse:
+    context = await load(request, incident_id)
+    context["done"] = done if done in incident_actions.NOTICES else ""
+    return render(request, "incident.html", context)
+
+
+@router.get("/incidents/{incident_id}/live", response_class=HTMLResponse)
+async def incident_live(incident_id: int, request: Request) -> HTMLResponse:
+    response = render(request, "incident_live.html", await load(request, incident_id))
+    response.headers["Cache-Control"] = "no-store"
+    return response

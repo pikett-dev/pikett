@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% set nav = "incidents" %}
+{% block title %}{{ t('web.actions.confirm_title') }} · {{ BRAND }}{% endblock %}
+{% block content %}
+<div class="detail">
+<p class="crumbs"><a href="/incidents/{{ incident.id }}">{{ incident.title }}</a></p>
+<h1>{{ t('web.actions.confirm_title') }}</h1>
+{% if error %}<p class="P1" role="alert">{{ error }}</p>{% endif %}
+<div class="card">
+  <p>{{ t('web.actions.confirm.' ~ name, runbook=job.runbook if job else '', host=job.host if job else '') }}</p>
+  <p class="muted small">{{ t('web.actions.signed_in', login=login) }}</p>
+  <form method="post" action="{{ target }}" class="actions">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" class="btn primary">{{ t('web.actions.yes') }}</button>
+    <a class="btn" href="/incidents/{{ incident.id }}">{{ t('web.actions.cancel') }}</a>
+  </form>
+</div>
+</div>
+{% endblock %}

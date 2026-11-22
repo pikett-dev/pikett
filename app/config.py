@@ -103,6 +103,14 @@ class Settings(BaseSettings):
     # The web UI has no login, so its writing routes (maintenance windows on /silences) stay off until this token is
     # set; the forms then ask for it. Windows from Slack need no token: the Slack allow-list applies there.
     web_write_token: SecretStr | None = None
+    # Who is at the web UI, from the headers `tailscale serve` adds (Tailscale-User-Login). Trust them only when the
+    # service listens on localhost and is reached through Serve alone: from any other path they can be forged.
+    web_trust_tailscale_headers: bool = False
+    # Tailscale login -> Slack user id, JSON like {"alice@example.com": "U0123456"}. The Slack id is the person the
+    # action is recorded for, and SLACK_ALLOWED_USERS decides what they may do, as in Slack. Others read only.
+    web_users: dict[str, str] = {}
+    # The buttons on the incident page (take over, mute, analyze, approve). Off until you switch it on.
+    web_actions: bool = False
     # Maintenance windows that Pikett opens itself while Coolify deploys an application (needs COOLIFY_URL).
     deploy_windows: bool = True
     # More ways to open an incident (app/inputs). A source is off until its secret is set: its webhook is

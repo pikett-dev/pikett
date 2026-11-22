@@ -506,7 +506,7 @@ def test_the_names_on_the_incident_page_come_from_the_database(database_url, ses
             202,
         )
         assert client.portal.call(client.app.state.service.acknowledge, 1, "U_BOB")
-        assert "<td>Bob</td>" in client.get("/incidents/1").text
+        assert "<dd>Bob</dd>" in client.get("/incidents/1").text
 
 
 # --- the migration has a way back ----------------------------------------------------------------------------------

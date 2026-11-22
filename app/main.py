@@ -1,4 +1,5 @@
 import logging
+import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -20,7 +21,7 @@ from app.agent.analyst import Analyst
 from app.agent.changes import HttpChanges
 from app.agent.service import AnalysisService, fail_interrupted_analyses
 from app.agent.tools import build_registry
-from app.agent.victoria import build_sources
+from app.agent.victoria import VictoriaMetrics, build_sources
 from app.agent.wiring import build_agent_llm
 from app.api import alerts, host_reports
 from app.api import inputs as inputs_api
@@ -47,8 +48,9 @@ from app.oncall_store import OnCallNames, OnCallProvider, OnCallStore
 from app.rules import VmalertRules
 from app.security.signals import Signals
 from app.security.wiring import build_security
-from app.web import legacy, pages, silences
+from app.web import incident_actions, legacy, pages, silences
 from app.web import oncall as oncall_page
+from app.web.curve import CurveSource
 from app.web.templating import STATIC_DIR, build_templates
 from runner.catalog import load_installed_catalog
 from runner.keys import private_key_from_b64
@@ -205,12 +207,14 @@ def create_app(
             )
             app.state.action_jobs = action_jobs
             app.state.windows = windows
+            app.state.button_actions = actions
             app.state.chat = active_chat
             write_token = settings.web_write_token
             app.state.web_write_token = write_token.get_secret_value() if write_token else None
             app.state.inputs = build_inputs(settings)
             app.state.people = OnCallNames(oncall)
             app.state.oncall = oncall
+            app.state.curve = CurveSource(VictoriaMetrics(settings.victoria_metrics_url, client), changes)
             app.state.rules = VmalertRules(client, settings.vmalert_url) if settings.vmalert_url else None
             app.state.runner_tokens = {h: t.get_secret_value() for h, t in settings.runner_tokens.items()}
             action_signals = Signals(sessions, service, clock)
@@ -298,6 +302,10 @@ def create_app(
     app.add_middleware(BodyLimit)
     app.state.alert_token = settings.alert_token.get_secret_value() if settings.alert_token else None
     app.state.locale = locale
+    app.state.trust_tailscale_headers = settings.web_trust_tailscale_headers
+    app.state.web_users = dict(settings.web_users)
+    app.state.web_actions = settings.web_actions
+    app.state.csrf_key = secrets.token_bytes(32)  # tokens end with the process; a form open over a restart is reloaded
     app.state.templates = build_templates(locale, settings.brand)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -310,6 +318,7 @@ def create_app(
     app.include_router(host_reports.router)
     app.include_router(runner_api.router)
     app.include_router(pages.router)
+    app.include_router(incident_actions.router)
     app.include_router(silences.router)
     app.include_router(oncall_page.router)
     app.include_router(legacy.router)

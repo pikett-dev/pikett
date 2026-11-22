@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from app.i18n import Locale
 from app.notify.blocks import evidence_note
 from app.security.help import all_help
+from app.web.evidence import evidence_link
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
@@ -50,6 +51,7 @@ def build_templates(locale: Locale, brand: str) -> Jinja2Templates:
     env.filters["items_of"] = lambda servers: {name: name for name in servers}
     env.globals.update(
         t=locale.t,
+        evidence_link=evidence_link,
         label=locale.label,
         lang=locale.language,
         BRAND=brand,
