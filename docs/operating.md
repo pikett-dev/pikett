@@ -204,3 +204,16 @@ Removing the software does not remove the access you created for it:
 ### The call channel of the escalation chain
 
 `ESCALATION` steps with `"channel": "call"` post one JSON object (the phone number, the name, a message with the severity, the title and the summary of the alert, the incident link) to `CALL_WEBHOOK_URL` with a bearer token. That is personal data and the text of an alert (which can come from error trackers and contain user data): it goes unmasked to your bridge and from there to your phone or SMS provider, so choose the bridge and the provider on that basis. The URL must be https unless it stays on this machine or network (`localhost` or a single-label host name such as a compose service).
+
+### Buttons on the incident page
+
+The page of an incident can take over, mute for 1 or 24 hours, start an analysis and approve a proposed runbook, with the same rules as the Slack buttons (`SLACK_ALLOWED_USERS` decides, the incident shows the person like a Slack press does). They are off until you switch them on, and each press has a confirmation page and a CSRF token.
+
+1. Run the service so that only `tailscale serve` reaches it: bind it to `127.0.0.1` (or keep the compose port on the Tailscale address behind Serve) and publish it with `tailscale serve --bg http://127.0.0.1:8030`. Serve adds the header `Tailscale-User-Login` with the login of the person at the other end; it is not added for Funnel or any other path.
+2. Set `WEB_TRUST_TAILSCALE_HEADERS=true`. Do this only after step 1: if the service can be reached some other way, anybody can write the header.
+3. Map the logins to Slack user ids: `WEB_USERS={"alice@example.com": "U0123456"}`. A login that is not listed reads only.
+4. Set `WEB_ACTIONS=true`.
+
+Check it with `curl -s -H 'Tailscale-User-Login: alice@example.com' http://127.0.0.1:8030/incidents/1`: the buttons must show up only through Serve; from another machine the same request must not be possible at all. Pikett has no login of its own. If you need one, the identity check in `app/web/identity.py` is the only place to change.
+
+The page `/setup` lists these steps and the others (Slack, on-call, AI, runner, ...) with their state. For the Slack app, create it from `deploy/slack-app-manifest.json` again or add the scope `app_mentions:read` and the event subscriptions `app_home_opened` and `app_mention` by hand, then reinstall the app. `@Pikett <question>` in the thread of an incident starts an analysis that answers the question; the App Home tab shows who is on call and what is open.
