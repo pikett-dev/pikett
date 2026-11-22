@@ -104,7 +104,7 @@
 <table>
   {% for fix in fixes %}<tr><th>{{ fix.created_at | local }}</th><td><strong>{{ fix.repo }}</strong>: {{ fix.title }} · <span class="{{ 'P1' if fix.status == 'failed' else 'muted' }}">{{ fix.status }}</span>
     {% if fix.approved_by %}<span class="muted">{{ t('web.incident.approved_by', who=people.get(fix.approved_by, fix.approved_by)) }}{% if fix.approved_at %}{{ t('web.incident.approved_at', at=fix.approved_at | local) }}{% endif %}</span>{% endif %}
-    {% if fix.pr_url %}<div><a href="{{ fix.pr_url }}">{{ fix.branch }}</a></div>{% endif %}
+    {% if fix.pr_url and fix.pr_url.startswith(('https://', 'http://')) %}<div><a href="{{ fix.pr_url }}">{{ fix.branch }}</a></div>{% endif %}
     {% if fix.error %}<div class="P1"><code>{{ fix.error }}</code></div>{% endif %}</td></tr>{% endfor %}
 </table></section>
 {% endif %}

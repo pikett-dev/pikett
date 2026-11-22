@@ -35,6 +35,9 @@ class Access:
 def identify(request: Request) -> WebUser | None:
     if not request.app.state.trust_tailscale_headers:
         return None
+    peer = request.client.host if request.client else ""
+    if peer not in request.app.state.trusted_proxies:  # a direct caller can write the header itself
+        return None
     login = request.headers.get(LOGIN_HEADER, "").strip()
     if not login or len(login) > MAX_LOGIN or not login.isprintable():
         return None

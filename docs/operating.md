@@ -209,8 +209,8 @@ Removing the software does not remove the access you created for it:
 
 The page of an incident can take over, mute for 1 or 24 hours, start an analysis and approve a proposed runbook, with the same rules as the Slack buttons (`SLACK_ALLOWED_USERS` decides, the incident shows the person like a Slack press does). They are off until you switch them on, and each press has a confirmation page and a CSRF token.
 
-1. Run the service so that only `tailscale serve` reaches it: bind it to `127.0.0.1` (or keep the compose port on the Tailscale address behind Serve) and publish it with `tailscale serve --bg http://127.0.0.1:8030`. Serve adds the header `Tailscale-User-Login` with the login of the person at the other end; it is not added for Funnel or any other path.
-2. Set `WEB_TRUST_TAILSCALE_HEADERS=true`. Do this only after step 1: if the service can be reached some other way, anybody can write the header.
+1. Run the service so that only `tailscale serve` reaches it: bind the published port to `127.0.0.1` only (`127.0.0.1:8030:8030` in compose; the shipped file publishes it on the Tailscale address, where any device of the tailnet could write the header itself) and publish it with `tailscale serve --bg http://127.0.0.1:8030`. Serve adds the header `Tailscale-User-Login` with the login of the person at the other end; it is not added for Funnel or any other path.
+2. Set `WEB_TRUST_TAILSCALE_HEADERS=true`. The header is read only from the peers in `WEB_TRUSTED_PROXIES` (default `127.0.0.1`, `::1`); behind Docker Serve shows up as the gateway address of the compose network, so add that address. Do this only after step 1: if the service can be reached some other way, anybody can write the header.
 3. Map the logins to Slack user ids: `WEB_USERS={"alice@example.com": "U0123456"}`. A login that is not listed reads only.
 4. Set `WEB_ACTIONS=true`.
 

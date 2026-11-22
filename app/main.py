@@ -1,13 +1,13 @@
 import logging
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.actions.approvals import RunbookApprovals, runbook_prompt
@@ -305,11 +305,21 @@ def create_app(
 
     app = FastAPI(title=settings.brand, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_middleware(BodyLimit)
+
+    @app.middleware("http")
+    async def no_framing(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        """No page may be framed by another site: a framed confirm button is a click the user did not mean."""
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
+
     app.state.alert_token = settings.alert_token.get_secret_value() if settings.alert_token else None
     app.state.locale = locale
     app.state.settings = settings
     app.state.trust_tailscale_headers = settings.web_trust_tailscale_headers
     app.state.web_users = dict(settings.web_users)
+    app.state.trusted_proxies = set(settings.web_trusted_proxies)
     app.state.web_actions = settings.web_actions
     app.state.csrf_key = secrets.token_bytes(32)  # tokens end with the process; a form open over a restart is reloaded
     app.state.templates = build_templates(locale, settings.brand)

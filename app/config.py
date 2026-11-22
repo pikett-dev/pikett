@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # Who is at the web UI, from the headers `tailscale serve` adds (Tailscale-User-Login). Trust them only when the
     # service listens on localhost and is reached through Serve alone: from any other path they can be forged.
     web_trust_tailscale_headers: bool = False
+    # The header is only read from these peer addresses (the Serve proxy). Behind Docker the proxy shows up as the
+    # gateway address of the compose network, not as 127.0.0.1: add it here.
+    web_trusted_proxies: list[str] = ["127.0.0.1", "::1"]
     # Tailscale login -> Slack user id, JSON like {"alice@example.com": "U0123456"}. The Slack id is the person the
     # action is recorded for, and SLACK_ALLOWED_USERS decides what they may do, as in Slack. Others read only.
     web_users: dict[str, str] = {}

@@ -8,7 +8,7 @@ from app.main import create_app
 from tests.fakes import ALICE, BOB, START, Clock, FakeChat, FakePager
 from tests.test_api import ALERT
 
-LOGIN = {"Tailscale-User-Login": "alice@example.com"}
+LOGIN = {"Tailscale-User-Login": "alice@example.com"}  # TestClient peers as "testclient"
 ORIGIN = {"Origin": "http://testserver"}
 
 
@@ -20,6 +20,7 @@ def make(database_url, **overrides):
         "slack_allowed_users": ["U_ALICE"],
         "web_actions": True,
         "web_trust_tailscale_headers": True,
+        "web_trusted_proxies": ["testclient"],
         "web_users": {"alice@example.com": "U_ALICE", "eve@example.com": "U_EVE"},
     }
     settings = Settings(**{**values, **overrides})
@@ -116,3 +117,16 @@ def test_a_listed_user_who_is_not_allowed_in_slack_is_refused_like_in_slack(clie
 def test_an_unknown_action_is_not_found(client) -> None:
     assert client.get("/incidents/1/do/delete", headers=LOGIN).status_code == 404
     assert client.get("/incidents/999/do/ack", headers=LOGIN).status_code == 404
+
+
+def test_the_header_from_a_peer_that_is_not_a_trusted_proxy_is_ignored(database_url, sessions) -> None:
+    with TestClient(make(database_url, web_trusted_proxies=["10.0.0.1"])) as client:
+        client.post("/api/v2/alerts", json=[ALERT])
+        assert client.get("/incidents/1/do/ack", headers=LOGIN).status_code == 403
+
+
+def test_pages_cannot_be_framed(client) -> None:
+    response = client.get("/incidents/1")
+
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
