@@ -3,7 +3,7 @@ import hashlib
 import json
 import logging
 import weakref
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_, select, update
@@ -111,10 +111,7 @@ class IncidentService:
         # the incident is the same whatever order the alerts arrive in).
         ordered = sorted(alerts, key=lambda alert: alert.labels.get("alertname") not in self._suppressions)
         async with self._sessions() as session, session.begin():
-            # All locks of the batch first, in one order: two batches that touch the same hosts in opposite order
-            # would otherwise wait for each other.
-            for key in sorted({self._lock_key(alert.labels) for alert in ordered}):
-                await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
+            await self._lock_hosts(session, (alert.labels for alert in ordered))
             held = await self._windows.active(session, now) if self._windows is not None else []
             for alert in ordered:
                 if alert.labels.get("alertname") == WATCHDOG:
@@ -159,6 +156,12 @@ class IncidentService:
     def _lock_key(labels: Mapping[str, str]) -> str:
         host = grouping.host_of(labels) if grouping.groupable(labels, PIPELINE_ALERT) else None
         return f"incident:{host or fingerprint(dict(labels))}"
+
+    async def _lock_hosts(self, session: AsyncSession, labels: Iterable[Mapping[str, str]]) -> None:
+        """The advisory locks of a batch, all at once and in one order, before any row lock: two transactions that
+        take them in a different order, or after rows, would wait for each other."""
+        for key in sorted({self._lock_key(item) for item in labels}):
+            await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
 
     async def _apply_alert(self, session: AsyncSession, alert: AlertIn, now: datetime) -> tuple[Incident | None, bool]:
         """Apply one alert. Returns the incident to deliver (None: nothing to tell anyone) and whether its chat
@@ -524,28 +527,34 @@ class IncidentService:
         """Close alerts vmalert stopped renewing without a "resolved"; an incident closes with its last alert."""
         closed: list[int] = []
         async with self._sessions() as session, session.begin():
+            query = (
+                select(IncidentAlert, Incident)
+                .join(Incident, Incident.id == IncidentAlert.incident_id)
+                .where(
+                    IncidentAlert.status == "open",
+                    # vmalert renews every minute; a webhook source speaks once, so it gets a day
+                    or_(
+                        (~IncidentAlert.labels.has_key(INPUT_LABEL)) & (IncidentAlert.last_seen_at < now - STALE_AFTER),
+                        IncidentAlert.labels.has_key(INPUT_LABEL) & (IncidentAlert.last_seen_at < now - INPUT_TTL),
+                    ),
+                    Incident.status == "open",
+                    Incident.title != PIPELINE_ALERT,
+                    ~Incident.labels.contains(INTERNAL_ORIGIN),
+                )
+            )
+            # Host locks first, row locks second: the order of handle_alerts, else the two can deadlock. So look
+            # without locking, take the locks, and read again: an alert may have been renewed while waiting.
+            found = (await session.execute(query.with_only_columns(IncidentAlert.id, IncidentAlert.labels))).all()
+            if not found:
+                return
+            await self._lock_hosts(session, (labels for _, labels in found))
             stale = (
                 await session.execute(
-                    select(IncidentAlert, Incident)
-                    .join(Incident, Incident.id == IncidentAlert.incident_id)
-                    .where(
-                        IncidentAlert.status == "open",
-                        # vmalert renews every minute; a webhook source speaks once, so it gets a day
-                        or_(
-                            (~IncidentAlert.labels.has_key(INPUT_LABEL))
-                            & (IncidentAlert.last_seen_at < now - STALE_AFTER),
-                            IncidentAlert.labels.has_key(INPUT_LABEL) & (IncidentAlert.last_seen_at < now - INPUT_TTL),
-                        ),
-                        Incident.status == "open",
-                        Incident.title != PIPELINE_ALERT,
-                        ~Incident.labels.contains(INTERNAL_ORIGIN),
-                    )
+                    query.where(IncidentAlert.id.in_([alert_id for alert_id, _ in found]))
                     .order_by(IncidentAlert.id)
                     .with_for_update(of=IncidentAlert)
                 )
             ).all()
-            for key in sorted({self._lock_key(row.labels) for row, _ in stale}):
-                await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
             for row, incident in stale:
                 why = self._locale.t(
                     "incident.detail.no_news" if INPUT_LABEL in row.labels else "incident.detail.vmalert_gone"
