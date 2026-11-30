@@ -36,6 +36,7 @@ _SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}")
 _WINDOW = re.compile(r"(\d{1,3})d")
 CALLS = "traces.span.metrics.calls"
 BUCKET = "traces.span.metrics.duration_bucket"
+ERRORS_ONLY = '"status.code"="STATUS_CODE_ERROR"'
 
 
 class Burn(NamedTuple):
@@ -129,22 +130,22 @@ def burn_rate(share: float, window_days: int, long_hours: int) -> float:
     return share * window_days * 24 / long_hours
 
 
-def _selector(service: str, *extra: str) -> str:
+def selector(service: str, *extra: str) -> str:
+    """The label matchers of the server spans of a service; json quoting keeps a name inside its string."""
     labels = ['"span.kind"="SPAN_KIND_SERVER"', f'"service.name"={json.dumps(service)}', *extra]
     return ", ".join(labels)
 
 
 def _error_ratio(service: str, window: str) -> str:
-    errors = '"status.code"="STATUS_CODE_ERROR"'
-    bad = f'sum(rate({{__name__="{CALLS}", {_selector(service, errors)}}}[{window}]))'
-    total = f'sum(rate({{__name__="{CALLS}", {_selector(service)}}}[{window}]))'
+    bad = f'sum(rate({{__name__="{CALLS}", {selector(service, ERRORS_ONLY)}}}[{window}]))'
+    total = f'sum(rate({{__name__="{CALLS}", {selector(service)}}}[{window}]))'
     return f"({bad} / {total})"
 
 
 def _slow_ratio(service: str, threshold: float, window: str) -> str:
     bound = "le=" + json.dumps(_number_text(threshold))
-    fast = f'sum(rate({{__name__="{BUCKET}", {_selector(service, bound)}}}[{window}]))'
-    total = f'sum(rate({{__name__="{BUCKET}", {_selector(service, "le=" + json.dumps("+Inf"))}}}[{window}]))'
+    fast = f'sum(rate({{__name__="{BUCKET}", {selector(service, bound)}}}[{window}]))'
+    total = f'sum(rate({{__name__="{BUCKET}", {selector(service, "le=" + json.dumps("+Inf"))}}}[{window}]))'
     return f"(1 - {fast} / {total})"
 
 

@@ -53,6 +53,7 @@ class CheckRow:
     # checks (nothing to wait for) are never awaiting.
     awaiting_data: bool = False
     action_needed: bool = False  # a line asks a person to do something (a pending reboot, a newer image)
+    hosts: tuple[str, ...] = ()  # the servers it expects reports from, linked on the card
 
     @property
     def headline(self) -> str:
@@ -227,6 +228,7 @@ async def build(
                 name=name,
                 awaiting_data=awaiting,
                 action_needed=any(needs_action(line) for line in lines),
+                hosts=tuple(dict.fromkeys(host for kind in check.report_kinds() for host in kind.hosts)),
             )
         )
     return rows

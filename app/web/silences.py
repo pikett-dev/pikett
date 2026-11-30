@@ -12,37 +12,22 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.incidents.silences import MAX_COMMENT, SilenceError, SilenceService, parse_duration, parse_matchers
+from app.web.identity import read_form, same_origin
 from app.web.templating import render
 
 log = logging.getLogger(__name__)
 router = APIRouter()
-MAX_BODY = 8 * 1024
 WEB_AUTHOR = "web"
 
 
 def _token_ok(request: Request, given: str) -> bool:
     token = request.app.state.web_write_token
     return token is not None and hmac.compare_digest(given.encode(), token.encode())
-
-
-def _same_origin(request: Request) -> bool:
-    origin = request.headers.get("origin")
-    if not origin:
-        return False
-    return urlsplit(origin).netloc == request.headers.get("host")
-
-
-async def _fields(request: Request) -> dict[str, str]:
-    body = await request.body()
-    if len(body) > MAX_BODY:
-        raise HTTPException(status_code=413)
-    return {key: values[0] for key, values in parse_qs(body.decode("utf-8", "replace")).items()}
 
 
 def _service(request: Request) -> SilenceService:
@@ -105,9 +90,9 @@ async def silences(request: Request) -> HTMLResponse:
 
 @router.post("/silences", response_model=None)
 async def create_silence(request: Request) -> HTMLResponse | RedirectResponse:
-    if not _same_origin(request):
+    if not same_origin(request):
         raise HTTPException(status_code=403, detail="cross-site request refused")
-    fields = await _fields(request)
+    fields = await read_form(request)
     if not _token_ok(request, fields.get("token", "")):
         return await _page(request, error="the token is missing or wrong", form={**fields, "token": ""}, status=403)
     try:
@@ -122,9 +107,9 @@ async def create_silence(request: Request) -> HTMLResponse | RedirectResponse:
 
 @router.post("/silences/{silence_id}/end")
 async def end_silence(silence_id: int, request: Request) -> RedirectResponse:
-    if not _same_origin(request):
+    if not same_origin(request):
         raise HTTPException(status_code=403, detail="cross-site request refused")
-    if not _token_ok(request, (await _fields(request)).get("token", "")):
+    if not _token_ok(request, (await read_form(request)).get("token", "")):
         raise HTTPException(status_code=403, detail="the token is missing or wrong")
     if not await _service(request).end(silence_id):
         raise HTTPException(status_code=404)

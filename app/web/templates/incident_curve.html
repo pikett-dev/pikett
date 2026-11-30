@@ -1,0 +1,21 @@
+{% set c = curve %}
+<figure class="curve">
+<svg viewBox="0 0 640 180" role="img" aria-labelledby="curve-t curve-d" class="curve-svg">
+  <title id="curve-t">{{ t('web.curve.title') }}</title>
+  <desc id="curve-d">{{ t('web.curve.desc', name=c.series[0].labels, low=c.series[0].low | num, high=c.series[0].high | num, last=c.series[0].last | num, deploys=c.markers | length) }}</desc>
+  {% for y, label in c.y_ticks %}<line x1="44" x2="628" y1="{{ y }}" y2="{{ y }}" class="grid"/><text x="40" y="{{ y + 4 }}" text-anchor="end" class="axis">{{ label | mark }}</text>{% endfor %}
+  {% if c.end_x %}<rect x="{{ c.start_x }}" y="14" width="{{ c.end_x - c.start_x }}" height="144" class="band"/>
+  {% else %}<rect x="{{ c.start_x }}" y="14" width="{{ 628 - c.start_x }}" height="144" class="band"/>{% endif %}
+  <line x1="{{ c.start_x }}" x2="{{ c.start_x }}" y1="14" y2="158" class="start"/>
+  {% if c.threshold_y is not none %}<line x1="44" x2="628" y1="{{ c.threshold_y }}" y2="{{ c.threshold_y }}" class="threshold"/><text x="628" y="{{ c.threshold_y - 4 }}" text-anchor="end" class="axis">{{ t('web.curve.threshold', value=c.threshold | num) }}</text>{% endif %}
+  {% for s in c.series %}<path d="{{ s.path }}" class="line l{{ loop.index0 }}" fill="none"/>{% endfor %}
+  {% for mk in c.markers %}<g class="deploy"><line x1="{{ mk.x }}" x2="{{ mk.x }}" y1="14" y2="158"/><path d="M{{ mk.x }} 14 l5 5 l-5 5 l-5 -5z"/><title>{{ t('web.curve.deploy') }}: {{ mk.label }}, {{ mk.at | clock }}</title></g>{% endfor %}
+  <text x="44" y="176" class="axis">{{ c.first | clock }}</text><text x="628" y="176" text-anchor="end" class="axis">{{ c.last | clock }}</text>
+</svg>
+<figcaption class="muted small"><span class="key key-band" aria-hidden="true"></span>{{ t('web.curve.incident_window') }}{% if c.markers %} · <span class="key key-deploy" aria-hidden="true">◆</span>{{ t('web.curve.deploy') }}{% endif %}{% if c.threshold is not none %} · <span class="key key-threshold" aria-hidden="true"></span>{{ t('web.curve.threshold', value=c.threshold | num) }}{% endif %}</figcaption>
+<details class="more" id="curve-values"><summary>{{ t('web.curve.table') }}</summary>
+<table><thead><tr><th>{{ t('web.curve.series') }}</th><th>{{ t('web.curve.low') }}</th><th>{{ t('web.curve.high') }}</th><th>{{ t('web.curve.last') }}</th></tr></thead>
+{% for s in c.series %}<tr><td><code>{{ s.labels }}</code></td><td>{{ s.low | num }}</td><td>{{ s.high | num }}</td><td>{{ s.last | num }}</td></tr>{% endfor %}</table>
+{% if c.markers %}<table><thead><tr><th>{{ t('web.curve.deploy') }}</th><th></th></tr></thead>{% for mk in c.markers %}<tr><td>{{ mk.at | local }}</td><td>{{ mk.label }}</td></tr>{% endfor %}</table>{% endif %}
+</details>
+</figure>

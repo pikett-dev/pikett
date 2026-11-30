@@ -68,16 +68,32 @@ def incident_blocks(locale: Locale, view: IncidentView, *, analyze_button: bool 
     if not resolved:
         if not view.acked_by:
             elements.append(_button(locale.t("slack.button.ack"), "incident_ack", view.id, primary=True))
-        elements.append(_button(locale.t("slack.button.silence_1h"), "incident_silence_1h", view.id))
-        elements.append(_button(locale.t("slack.button.silence_24h"), "incident_silence_24h", view.id))
-        if analyze_button:
-            elements.append(_button(locale.t("slack.button.analyze"), ANALYZE_ACTION, view.id))
-            elements.append(_button(locale.t("slack.button.analyze_deep"), ANALYZE_DEEP_ACTION, view.id))
     elements.append(
         {"type": "button", "text": {"type": "plain_text", "text": locale.t("slack.button.details")}, "url": view.url}
     )
+    if not resolved:
+        elements.append(_more_menu(locale, view.id, analyze_button))
     blocks.append({"type": "actions", "elements": elements})
     return blocks
+
+
+MORE_ACTION = "incident_more"
+
+
+def _more_menu(locale: Locale, incident_id: int, analyze_button: bool) -> dict[str, Any]:
+    """The rarer actions behind one menu, so the message shows two buttons instead of six. An option's value is
+    `<action id>:<incident id>`; the action ids are the ones the single buttons of older messages still use."""
+    choices = [("slack.button.silence_1h", "incident_silence_1h"), ("slack.button.silence_24h", "incident_silence_24h")]
+    if analyze_button:
+        choices += [("slack.button.analyze", ANALYZE_ACTION), ("slack.button.analyze_deep", ANALYZE_DEEP_ACTION)]
+    return {
+        "type": "overflow",
+        "action_id": MORE_ACTION,
+        "options": [
+            {"text": {"type": "plain_text", "text": locale.t(key)}, "value": f"{action_id}:{incident_id}"}
+            for key, action_id in choices
+        ],
+    }
 
 
 def _button(label: str, action_id: str, incident_id: int, *, primary: bool = False) -> dict[str, Any]:

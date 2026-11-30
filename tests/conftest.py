@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import date, timedelta
 from pathlib import Path
@@ -47,6 +48,10 @@ def _strict_messages() -> None:
 
 @pytest.fixture(scope="session")
 def database_url() -> Iterator[str]:
+    shared = os.environ.get("TEST_POSTGRES_URL")  # a ready Postgres (CI sandbox without Docker) instead of a container
+    if shared:
+        yield shared.replace("postgresql://", "postgresql+asyncpg://", 1)
+        return
     with PostgresContainer("postgres:18", driver="asyncpg") as postgres:
         yield postgres.get_connection_url()
 

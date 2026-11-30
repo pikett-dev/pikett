@@ -176,6 +176,9 @@ cd "$compose_dir"
 # The ops-service is bound to the Tailscale IP only, so the check has to run here and not in the pipeline.
 ts_ip="$(sed -n 's/^TAILSCALE_IP=//p' .env)"
 [ -n "$ts_ip" ] || { echo "TAILSCALE_IP is missing in $compose_dir/.env" >&2; exit 1; }
+# The port is published on OPS_BIND_IP when that is set (see compose.yml), so the check goes there.
+bind_ip="$(sed -n 's/^OPS_BIND_IP=//p' .env | head -n 1 | tr -d "\"' \r")"
+health_ip="${bind_ip:-$ts_ip}"
 
 # vmalert reads the alert webhook token from ./alert-token (a compose secret that is not in git). Stop before the
 # build when it is missing, and say what to do; compose would only report a missing secret file.
@@ -207,7 +210,7 @@ echo "== Starting the stack"
 docker compose up -d --remove-orphans
 
 for i in $(seq 1 75); do
-  if curl -fsS -m 5 -o /dev/null "http://$ts_ip:8030/health"; then
+  if curl -fsS -m 5 -o /dev/null "http://$health_ip:8030/health"; then
     echo "Healthy (attempt $i)"
     # Unreferenced layers and old build cache pile up with every deploy; the ops server has a small disk.
     docker image prune -f >/dev/null

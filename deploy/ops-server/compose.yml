@@ -173,7 +173,8 @@ services:
       VICTORIA_METRICS_URL: http://victoria-metrics:8428
       VICTORIA_TRACES_URL: http://victoria-traces:10428
     ports:
-      - "${TAILSCALE_IP:?set TAILSCALE_IP}:8030:8030"
+      # OPS_BIND_IP=127.0.0.1 when `tailscale serve` is in front and the web buttons are on (docs/operating.md).
+      - "${OPS_BIND_IP:-${TAILSCALE_IP:?set TAILSCALE_IP}}:8030:8030"
     volumes:
       - osv-work:/var/lib/pikett/work
       # Optional own runbook catalog: deploy/ops-server/catalog/catalog.json (README, "Runbook catalog").

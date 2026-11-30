@@ -1,4 +1,6 @@
 import logging
+import re
+from collections import deque
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -20,16 +22,21 @@ from app.notify.blocks import (
     ANALYZE_ACTION,
     ANALYZE_DEEP_ACTION,
     FEEDBACK_ACTIONS,
+    MORE_ACTION,
     fallback_text,
     incident_blocks,
 )
 from app.notify.commands import Commands
+from app.notify.home import HomeView
+from app.notify.home_publisher import HomePublisher
 from app.security.reboot import ACTION_ID as REBOOT_ACTION
 from app.security.reboot import RebootQuestions
 
 log = logging.getLogger(__name__)
 
 _ANALYZE = {ANALYZE_ACTION: False, ANALYZE_DEEP_ACTION: True}  # action id -> deep (Opus)
+_MENTION = re.compile(r"<@[A-Z0-9]+(\|[^>]*)?>")
+SEEN_EVENTS = 200  # Slack redelivers an event it thinks got lost
 _SILENCE = {"incident_silence_1h": timedelta(hours=1), "incident_silence_24h": timedelta(hours=24)}
 
 
@@ -63,6 +70,23 @@ class ButtonActions:
         else:
             return self._locale.t("errors.unknown_action")
         return None if done else self._locale.t("errors.incident_closed")
+
+    async def handle_mention(self, user_id: str, channel: str, thread_ts: str, text: str) -> str:
+        """`@Pikett <question>` in the thread of an incident: start an analysis that answers it. Returns the reply."""
+        if user_id not in self._allowed:
+            return self._locale.t("errors.not_allowed")
+        if self.service is None:
+            return self._locale.t("errors.starting")
+        incident_id = await self.service.incident_of_message(channel, thread_ts) if thread_ts else None
+        if incident_id is None:
+            return self._locale.t("mention.not_in_thread")
+        question = _MENTION.sub("", text).strip()
+        if not question:
+            return self._locale.t("mention.empty")
+        if self.analysis is None:
+            return self._locale.t("errors.analysis_off")
+        error = await self.analysis.request(incident_id, user_id, question=question)
+        return error or self._locale.t("mention.working")
 
     async def handle_command(self, user_id: str, text: str) -> str:
         """`/pikett <text>`: the answer for the person who typed it."""
@@ -117,19 +141,25 @@ class SlackNotifier:
         *,
         locale: Locale,
         with_analysis: bool = False,
+        home: HomeView | None = None,
     ) -> None:
         self._locale = locale
         self._app = AsyncApp(token=bot_token.get_secret_value())
+        self._home = HomePublisher(home, self._app.client) if home is not None else None
+        self._seen_events: deque[str] = deque(maxlen=SEEN_EVENTS)
         self._handler = AsyncSocketModeHandler(self._app, app_token.get_secret_value())
         self._alerts_channel = alerts_channel
         self._ops_channel = ops_channel
         self._actions = actions
         self._oncall_text = oncall_text
         self._with_analysis = with_analysis
+        self._app.event("app_home_opened")(self._on_home_opened)
+        self._app.event("app_mention")(self._on_mention)
         self._app.command("/oncall")(self._on_oncall)
         self._app.command("/pikett")(self._on_pikett)
         for action_id in ("incident_ack", *_ANALYZE, *_SILENCE):
             self._app.action(action_id)(self._on_button)
+        self._app.action(MORE_ACTION)(self._on_more)
         self._app.action(REBOOT_ACTION)(self._on_reboot_button)
         self._app.action(RUNBOOK_ACTION)(self._on_runbook_button)
         self._app.action(FIXPR_ACTION)(self._on_fixpr_button)
@@ -141,6 +171,29 @@ class SlackNotifier:
 
     async def stop(self) -> None:
         await self._handler.close_async()  # type: ignore[no-untyped-call]
+
+    async def _on_home_opened(self, event: dict[str, Any]) -> None:
+        if self._home is not None and event.get("tab") == "home":
+            await self._home.opened(str(event["user"]))
+
+    def _state_changed(self) -> None:
+        if self._home is not None:
+            self._home.changed()
+
+    async def _on_mention(self, event: dict[str, Any], body: dict[str, Any], say: Any) -> None:
+        event_id = str(body.get("event_id", ""))
+        if event.get("bot_id") or (event_id and event_id in self._seen_events):
+            return
+        self._seen_events.append(event_id)
+        thread = str(event.get("thread_ts") or "")
+        try:
+            reply = await self._actions.handle_mention(
+                str(event.get("user", "")), str(event.get("channel", "")), thread, str(event.get("text", ""))
+            )
+        except Exception:
+            log.exception("answering a mention failed")
+            reply = self._locale.t("mention.failed")
+        await say(text=reply, thread_ts=thread or str(event["ts"]))
 
     async def _on_oncall(self, ack: Any) -> None:
         await ack(self._oncall_text())
@@ -157,6 +210,22 @@ class SlackNotifier:
         if error:
             await respond(text=error, response_type="ephemeral", replace_original=False)
         elif action["action_id"] in _ANALYZE:
+            text = self._locale.t("slack.analysis_running")
+            await respond(text=text, response_type="ephemeral", replace_original=False)
+
+    async def _on_more(self, ack: Any, body: dict[str, Any], respond: Any) -> None:
+        """The menu under an incident: the chosen option is `<action id>:<incident id>`."""
+        await ack()
+        action_id, _, incident = str(body["actions"][0]["selected_option"]["value"]).rpartition(":")
+        if action_id not in (*_SILENCE, *_ANALYZE) or not incident.isdecimal():
+            await respond(
+                text=self._locale.t("errors.unknown_action"), response_type="ephemeral", replace_original=False
+            )
+            return
+        error = await self._actions.handle(body["user"]["id"], action_id, int(incident))
+        if error:
+            await respond(text=error, response_type="ephemeral", replace_original=False)
+        elif action_id in _ANALYZE:
             text = self._locale.t("slack.analysis_running")
             await respond(text=text, response_type="ephemeral", replace_original=False)
 
@@ -195,6 +264,7 @@ class SlackNotifier:
             text=fallback_text(self._locale, view),
             blocks=incident_blocks(self._locale, view, analyze_button=self._with_analysis),
         )
+        self._state_changed()
         return str(response["channel"]), str(response["ts"])
 
     async def update_incident(self, view: IncidentView, channel: str, ts: str) -> None:
@@ -204,12 +274,14 @@ class SlackNotifier:
             text=fallback_text(self._locale, view),
             blocks=incident_blocks(self._locale, view, analyze_button=self._with_analysis),
         )
+        self._state_changed()
 
     async def reply(self, channel: str, ts: str, text: str) -> None:
         await self._app.client.chat_postMessage(channel=channel, thread_ts=ts, text=text)
 
     async def reply_message(self, channel: str, ts: str, text: str, blocks: list[dict[str, Any]]) -> str:
         response = await self._app.client.chat_postMessage(channel=channel, thread_ts=ts, text=text, blocks=blocks)
+        self._state_changed()
         return str(response["ts"])
 
     async def post_ops(self, text: str) -> None:
@@ -217,10 +289,12 @@ class SlackNotifier:
 
     async def post_ops_message(self, text: str, blocks: list[dict[str, Any]]) -> tuple[str, str]:
         response = await self._app.client.chat_postMessage(channel=self._ops_channel, text=text, blocks=blocks)
+        self._state_changed()
         return str(response["channel"]), str(response["ts"])
 
     async def update_message(self, channel: str, ts: str, text: str, blocks: list[dict[str, Any]]) -> None:
         await self._app.client.chat_update(channel=channel, ts=ts, text=text, blocks=blocks)
+        self._state_changed()
 
 
 class LogNotifier:

@@ -94,7 +94,7 @@ def test_without_a_rule_source_or_when_it_knows_nothing_the_page_names_the_alert
     unknown = client.get("/incidents/1").text
 
     for page in (without, unknown):
-        assert "<th>Rule</th><td>AppServerSilent</td>" in page
+        assert "Rule: AppServerSilent" in page
         assert "http://vmalert/rule" not in page and 'class="expr"' not in page
 
 
@@ -110,7 +110,7 @@ def test_the_incident_page_shows_names_for_acknowledge_and_timeline_and_the_id_f
 
     page = client.get("/incidents/1").text
 
-    assert "<th>Taken over by</th><td>Alice</td>" in page  # known user: the name
+    assert "<dd>Alice</dd>" in page  # known user: the name
     assert "U_ALICE" not in page
     assert "U_STRANGER for 60 min" in page  # unknown user: the id stays, nothing breaks
 
@@ -118,7 +118,7 @@ def test_the_incident_page_shows_names_for_acknowledge_and_timeline_and_the_id_f
 def test_an_unknown_user_who_acknowledged_is_shown_by_id(client) -> None:
     assert client.portal.call(client.app.state.service.acknowledge, 1, "U_STRANGER")
 
-    assert "<th>Taken over by</th><td>U_STRANGER</td>" in client.get("/incidents/1").text
+    assert "<dd>U_STRANGER</dd>" in client.get("/incidents/1").text
 
 
 def test_an_action_approval_on_the_incident_page_shows_the_approvers_name(client) -> None:
@@ -165,9 +165,9 @@ def test_the_timeline_shows_translated_event_names_and_an_unknown_one_as_it_is(c
 
     page = client.get("/incidents/1").text
 
-    assert "<td>Alert opened</td>" in page and "<td>Paged <span" in page  # opened and paged by the alert
-    assert "<td>opened" not in page
-    assert "<td>invented_kind</td>" in page  # no text for it: the raw name, nothing breaks
+    assert ">Alert opened</div>" in page and ">Paged</div>" in page  # opened and paged by the alert
+    assert ">opened<" not in page
+    assert ">invented_kind</div>" in page  # no text for it: the raw name, nothing breaks
 
 
 # --- robustness and the cache of the rules source ------------------------------------------------------------------
@@ -229,7 +229,7 @@ async def test_an_unreachable_vmalert_is_asked_once_a_minute_too() -> None:
 
 
 def test_a_user_id_is_replaced_only_as_a_whole_word() -> None:
-    from app.web.pages import named
+    from app.web.incident_page import named
 
     people = {"U_AL": "Al", "U_ALICE": "Alice"}
 

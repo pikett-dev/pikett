@@ -46,6 +46,17 @@ async def latest(session: AsyncSession, kind: str) -> dict[str, HostReport]:
     return {row.host: row for row in rows}
 
 
+async def latest_of_host(session: AsyncSession, host: str, kinds: tuple[str, ...]) -> dict[str, HostReport]:
+    """The newest report of each of these kinds from one host."""
+    rows = await session.scalars(
+        select(HostReport)
+        .where(HostReport.host == host, HostReport.kind.in_(kinds))
+        .order_by(HostReport.kind, HostReport.received_at.desc(), HostReport.id.desc())
+        .ext(distinct_on(HostReport.kind))
+    )
+    return {row.kind: row for row in rows}
+
+
 async def history(session: AsyncSession, kind: str, since: datetime) -> list[HostReport]:
     """All reports of this kind since `since`, oldest first."""
     rows = await session.scalars(

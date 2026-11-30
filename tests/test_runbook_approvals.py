@@ -404,7 +404,11 @@ async def test_the_incident_page_shows_the_action_and_its_result(database_url, s
         client.portal.call(seed_job)
         page = client.get("/incidents/1").text
     assert "Actions" in page and "image_prune" in page and ALICE in page
-    assert "Total reclaimed space: 1.2GB" in page and "succeeded" in page and "Health: pending" in page
+    assert (
+        "Total reclaimed space: 1.2GB" in page
+        and '· <span class="muted">done</span>' in page
+        and "health being checked" in page
+    )
 
 
 async def test_nothing_is_offered_for_an_incident_that_is_resolved(service, sessions, approvals, chat) -> None:

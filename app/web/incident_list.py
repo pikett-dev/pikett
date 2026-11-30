@@ -13,7 +13,7 @@ STATES = ("all", "open")
 # The alert labels that name the server and the application or service, first match wins. They are the ones the
 # shipped rules use (`host`, `app`, OpenTelemetry's `service.name`) plus the usual alternatives.
 HOST_LABELS = ("host", "instance", "server")
-SERVICE_LABELS = ("service.name", "service", "app", "container")
+SERVICE_LABELS = ("service.name", "service", "app", "application", "container")
 
 
 @dataclass(frozen=True)

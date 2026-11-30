@@ -1,0 +1,19 @@
+{% macro percent(v) %}{{ (v * 100) | num }} %{% endmacro %}
+{% macro seconds(v) %}{% if v < 1 %}{{ (v * 1000) | round | num }} ms{% else %}{{ v | num }} s{% endif %}{% endmacro %}
+<section aria-labelledby="health-title"><h2 id="health-title">{{ t('web.service.requests') }}</h2>
+<dl class="facts sum-facts">
+  {% for key, measure, fmt in (('errors', service.errors, percent), ('p95', service.p95, seconds)) %}
+  <dt>{{ t('web.service.' ~ key) }}</dt>
+  <dd>{% if not measure %}<span class="muted">{{ t('web.server.no_metrics') }}</span>
+    {% elif measure.now is none and measure.worst is none %}<span class="muted">{{ t('web.service.no_spans') }}</span>
+    {% else %}<strong>{{ fmt(measure.now) if measure.now is not none else t('web.service.none_now') }}</strong>
+      {% if measure.worst is not none %}<span class="muted">{{ t('web.service.worst', value=fmt(measure.worst)) }}</span>{% endif %}{% endif %}</dd>
+  {% endfor %}
+</dl>
+<p class="muted small">{{ t('web.service.window') }}</p>
+</section>
+<section aria-labelledby="deploys-title"><h2 id="deploys-title">{{ t('web.service.deploys') }}</h2>
+{% if service.deploys is none %}<p class="muted">{{ t('web.service.no_source') }} <a href="/setup">{{ t('web.setup.title') }}</a></p>
+{% elif not service.deploys %}<p class="muted">{{ t('web.service.no_deploys') }}</p>
+{% else %}<table>{% for d in service.deploys %}<tr><th>{{ d.created_at | local }}</th><td><code>{{ d.commit[:7] }}</code> <span class="{{ 'P1' if d.status == 'failed' else 'muted' }}">{{ label('web.deploy_status', d.status) }}</span><div>{{ d.message.split('\n')[0][:120] }}</div></td></tr>{% endfor %}</table>{% endif %}
+</section>

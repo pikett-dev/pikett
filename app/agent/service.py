@@ -13,6 +13,7 @@ box); the daily budget is checked per call, so this bounds how far parallel runs
 """
 
 import asyncio
+import html
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -25,10 +26,11 @@ from sqlalchemy.orm import aliased
 
 from app.agent.analyst import AnalysisOutcome, Analyst, IncidentContext
 from app.agent.budget import Budget, BudgetStatus
+from app.agent.masking import Masker
 from app.agent.pricing import money
 from app.i18n import Locale
 from app.incidents.memory import latest_backed_analysis
-from app.models import Incident, IncidentAlert, IncidentAnalysis
+from app.models import Incident, IncidentAlert, IncidentAnalysis, IncidentEvent
 from app.notify.base import ChatNotifier
 from app.notify.blocks import analysis_text, feedback_blocks, feedback_question, known_solution_text
 
@@ -63,6 +65,25 @@ def _attempts_used(runs: list[IncidentAnalysis]) -> bool:
     automatic = [r for r in runs if r.requested_by == AUTO]
     interrupted = sum(r.interrupted for r in automatic)
     return len(automatic) - interrupted >= MAX_AUTO_ATTEMPTS or interrupted >= MAX_AUTO_ATTEMPTS
+
+
+MAX_PREVIOUS = 1000
+MAX_QUESTION = 600
+
+
+async def _previous(session: AsyncSession, incident_id: int) -> str:
+    """Summary and cause of the newest finished analysis of the incident, or ""."""
+    found = await session.scalar(
+        select(IncidentAnalysis.analysis)
+        .where(
+            IncidentAnalysis.incident_id == incident_id,
+            IncidentAnalysis.status == "done",
+            IncidentAnalysis.verified.is_(True),  # a result without evidence is not built on
+        )
+        .order_by(IncidentAnalysis.started_at.desc())
+        .limit(1)
+    )
+    return " ".join(str(found.get(key, "")) for key in ("summary", "cause")).strip()[:MAX_PREVIOUS] if found else ""
 
 
 class AnalysisService:
@@ -130,7 +151,9 @@ class AnalysisService:
         except Exception:
             log.exception("asking for feedback failed, retrying on the next tick")
 
-    async def request(self, incident_id: int, requested_by: str, *, deep: bool = False) -> str | None:
+    async def request(
+        self, incident_id: int, requested_by: str, *, deep: bool = False, question: str = ""
+    ) -> str | None:
         """Starts an analysis in the background, on the deep model when `deep`, else on the analyst's default.
 
         Returns a reason (in the configured language) when none was started, else None.
@@ -139,9 +162,9 @@ class AnalysisService:
         """
         if (await self._budget.status()).exhausted:
             return self._locale.t("errors.budget_used")
-        return await self._start(incident_id, requested_by, self._deep_model if deep else None)
+        return await self._start(incident_id, requested_by, self._deep_model if deep else None, question[:MAX_QUESTION])
 
-    async def _start(self, incident_id: int, requested_by: str, model: str | None) -> str | None:
+    async def _start(self, incident_id: int, requested_by: str, model: str | None, question: str = "") -> str | None:
         async with self._sessions() as session:
             incident = await session.get(Incident, incident_id)
             if incident is None:
@@ -161,11 +184,22 @@ class AnalysisService:
                 started_at=incident.started_at,
                 labels=dict(incident.labels),
                 annotations=dict(incident.annotations),
+                question=question,
+                previous=await _previous(session, incident_id) if question else "",
             )
             row = IncidentAnalysis(
                 incident_id=incident_id, requested_by=requested_by, status="running", started_at=self._clock()
             )
             session.add(row)
+            if question:  # who asked what is part of the incident, like a button press
+                session.add(
+                    IncidentEvent(
+                        incident_id=incident_id,
+                        at=self._clock(),
+                        kind="asked",
+                        detail=f"{requested_by}: {Masker().mask(html.unescape(question))}",
+                    )
+                )
             try:
                 await session.commit()
             except IntegrityError as exc:

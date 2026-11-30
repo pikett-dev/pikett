@@ -42,7 +42,11 @@ def alert(name: str, severity: str = "P2", ends=None) -> AlertIn:
 
 
 def buttons(blocks) -> list[str]:
-    return [element["text"]["text"] for element in blocks[1]["elements"]]
+    return [element["text"]["text"] for element in blocks[1]["elements"] if element["type"] == "button"]
+
+
+def menu(blocks) -> list[str]:
+    return [o["text"]["text"] for e in blocks[1]["elements"] if e["type"] == "overflow" for o in e["options"]]
 
 
 def test_a_web_page_is_german(database_url, sessions):
@@ -61,14 +65,8 @@ def test_a_web_page_is_german(database_url, sessions):
 def test_the_incident_message_in_slack_is_german():
     blocks = incident_blocks(DE, view(), analyze_button=True)
 
-    assert buttons(blocks) == [
-        "Übernehmen",
-        "1 h stumm",
-        "24 h stumm",
-        "Tiefer analysieren",
-        "Mit Opus analysieren",
-        "Details",
-    ]
+    assert buttons(blocks) == ["Übernehmen", "Details"]
+    assert menu(blocks) == ["1 h stumm", "24 h stumm", "Tiefer analysieren", "Mit Opus analysieren"]
     text = blocks[0]["text"]["text"]
     assert "Seit 12:00" in text and "Bereitschaft: <@U_ALICE>" in text
     assert fallback_text(DE, view(status="resolved")) == "P1 AppServerSilent (behoben)"
