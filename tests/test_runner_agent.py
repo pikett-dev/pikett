@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -182,7 +183,7 @@ def test_the_seen_store_records_before_the_job_and_prunes_old_ids(tmp_path) -> N
     store = SeenStore(tmp_path)
     assert store.add("a-1") and not store.add("a-1")
     assert not store.add("") and not store.add("../x") and not store.add("a b")
-    store.prune(NOW.timestamp() + 10 * 24 * 3600)
+    store.prune(time.time() + 10 * 24 * 3600)  # compared with the real time of the files, so from the real now
     assert store.add("a-1")  # forgotten after the retention, long after any job could still be valid
 
 
