@@ -1,5 +1,6 @@
 import logging
 import re
+from collections import deque
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -27,13 +28,15 @@ from app.notify.blocks import (
 )
 from app.notify.commands import Commands
 from app.notify.home import HomeView
+from app.notify.home_publisher import HomePublisher
 from app.security.reboot import ACTION_ID as REBOOT_ACTION
 from app.security.reboot import RebootQuestions
 
 log = logging.getLogger(__name__)
 
 _ANALYZE = {ANALYZE_ACTION: False, ANALYZE_DEEP_ACTION: True}  # action id -> deep (Opus)
-_MENTION = re.compile(r"<@[A-Z0-9]+>")
+_MENTION = re.compile(r"<@[A-Z0-9]+(\|[^>]*)?>")
+SEEN_EVENTS = 200  # Slack redelivers an event it thinks got lost
 _SILENCE = {"incident_silence_1h": timedelta(hours=1), "incident_silence_24h": timedelta(hours=24)}
 
 
@@ -140,9 +143,10 @@ class SlackNotifier:
         with_analysis: bool = False,
         home: HomeView | None = None,
     ) -> None:
-        self._home = home
         self._locale = locale
         self._app = AsyncApp(token=bot_token.get_secret_value())
+        self._home = HomePublisher(home, self._app.client) if home is not None else None
+        self._seen_events: deque[str] = deque(maxlen=SEEN_EVENTS)
         self._handler = AsyncSocketModeHandler(self._app, app_token.get_secret_value())
         self._alerts_channel = alerts_channel
         self._ops_channel = ops_channel
@@ -168,19 +172,27 @@ class SlackNotifier:
     async def stop(self) -> None:
         await self._handler.close_async()  # type: ignore[no-untyped-call]
 
-    async def _on_home_opened(self, event: dict[str, Any], client: Any) -> None:
-        if self._home is None or event.get("tab") != "home":
-            return
-        try:
-            await client.views_publish(user_id=event["user"], view=await self._home.build())
-        except Exception:
-            log.exception("publishing the App Home failed")
+    async def _on_home_opened(self, event: dict[str, Any]) -> None:
+        if self._home is not None and event.get("tab") == "home":
+            await self._home.opened(str(event["user"]))
 
-    async def _on_mention(self, event: dict[str, Any], say: Any) -> None:
+    def _state_changed(self) -> None:
+        if self._home is not None:
+            self._home.changed()
+
+    async def _on_mention(self, event: dict[str, Any], body: dict[str, Any], say: Any) -> None:
+        event_id = str(body.get("event_id", ""))
+        if event.get("bot_id") or (event_id and event_id in self._seen_events):
+            return
+        self._seen_events.append(event_id)
         thread = str(event.get("thread_ts") or "")
-        reply = await self._actions.handle_mention(
-            str(event.get("user", "")), str(event.get("channel", "")), thread, str(event.get("text", ""))
-        )
+        try:
+            reply = await self._actions.handle_mention(
+                str(event.get("user", "")), str(event.get("channel", "")), thread, str(event.get("text", ""))
+            )
+        except Exception:
+            log.exception("answering a mention failed")
+            reply = self._locale.t("mention.failed")
         await say(text=reply, thread_ts=thread or str(event["ts"]))
 
     async def _on_oncall(self, ack: Any) -> None:
@@ -252,6 +264,7 @@ class SlackNotifier:
             text=fallback_text(self._locale, view),
             blocks=incident_blocks(self._locale, view, analyze_button=self._with_analysis),
         )
+        self._state_changed()
         return str(response["channel"]), str(response["ts"])
 
     async def update_incident(self, view: IncidentView, channel: str, ts: str) -> None:
@@ -261,12 +274,14 @@ class SlackNotifier:
             text=fallback_text(self._locale, view),
             blocks=incident_blocks(self._locale, view, analyze_button=self._with_analysis),
         )
+        self._state_changed()
 
     async def reply(self, channel: str, ts: str, text: str) -> None:
         await self._app.client.chat_postMessage(channel=channel, thread_ts=ts, text=text)
 
     async def reply_message(self, channel: str, ts: str, text: str, blocks: list[dict[str, Any]]) -> str:
         response = await self._app.client.chat_postMessage(channel=channel, thread_ts=ts, text=text, blocks=blocks)
+        self._state_changed()
         return str(response["ts"])
 
     async def post_ops(self, text: str) -> None:
@@ -274,10 +289,12 @@ class SlackNotifier:
 
     async def post_ops_message(self, text: str, blocks: list[dict[str, Any]]) -> tuple[str, str]:
         response = await self._app.client.chat_postMessage(channel=self._ops_channel, text=text, blocks=blocks)
+        self._state_changed()
         return str(response["channel"]), str(response["ts"])
 
     async def update_message(self, channel: str, ts: str, text: str, blocks: list[dict[str, Any]]) -> None:
         await self._app.client.chat_update(channel=channel, ts=ts, text=text, blocks=blocks)
+        self._state_changed()
 
 
 class LogNotifier:

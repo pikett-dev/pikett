@@ -207,13 +207,22 @@ Removing the software does not remove the access you created for it:
 
 ### Buttons on the incident page
 
-The page of an incident can take over, mute for 1 or 24 hours, start an analysis and approve a proposed runbook, with the same rules as the Slack buttons (`SLACK_ALLOWED_USERS` decides, the incident shows the person like a Slack press does). They are off until you switch them on, and each press has a confirmation page and a CSRF token.
+The page of an incident can take over, mute for 1 or 24 hours, start an analysis, rate a finished analysis and approve a proposed runbook or fix pull request, with the same rules as the Slack buttons (`SLACK_ALLOWED_USERS` decides, the incident shows the person like a Slack press does). They are off until you switch them on, and each press has a confirmation page and a CSRF token that is valid for 15 minutes.
 
-1. Run the service so that only `tailscale serve` reaches it: bind the published port to `127.0.0.1` only (`127.0.0.1:8030:8030` in compose; the shipped file publishes it on the Tailscale address, where any device of the tailnet could write the header itself) and publish it with `tailscale serve --bg http://127.0.0.1:8030`. Serve adds the header `Tailscale-User-Login` with the login of the person at the other end; it is not added for Funnel or any other path.
-2. Set `WEB_TRUST_TAILSCALE_HEADERS=true`. The header is read only from the peers in `WEB_TRUSTED_PROXIES` (default `127.0.0.1`, `::1`); behind Docker Serve shows up as the gateway address of the compose network, so add that address. Do this only after step 1: if the service can be reached some other way, anybody can write the header.
-3. Map the logins to Slack user ids: `WEB_USERS={"alice@example.com": "U0123456"}`. A login that is not listed reads only.
-4. Set `WEB_ACTIONS=true`.
+Pikett has no login of its own: it believes the `Tailscale-User-Login` header that `tailscale serve` adds. Serve removes such a header sent by a client and adds none for tagged devices or Funnel, but anybody who reaches the service another way can write it. So the order of these steps matters.
 
-Check it with `curl -s -H 'Tailscale-User-Login: alice@example.com' http://127.0.0.1:8030/incidents/1`: the buttons must show up only through Serve; from another machine the same request must not be possible at all. Pikett has no login of its own. If you need one, the identity check in `app/web/identity.py` is the only place to change.
+1. Publish the port on localhost only: set `OPS_BIND_IP=127.0.0.1` in `.env` and deploy. If you deploy with `provision.sh deploy`, set it in your local `.env`: that copy replaces the one on the server. Without it the shipped compose file publishes port 8030 on the Tailscale address.
+2. Put Serve in front: `tailscale serve --bg http://127.0.0.1:8030`. The service is now at `https://<server>.<tailnet>.ts.net`.
+3. Everything that talked to `http://<tailscale-ip>:8030` has to use that address now: `OPS_URL` of every runner and collector, `BASE_URL`, the tailnet policy (port 443 instead of 8030) and any outside monitor. `ops-deploy` checks the health on `OPS_BIND_IP` by itself once the server has the new copy of the script (run `provision.sh pipeline` again). With `OPS_BIND_IP` set, `provision.sh deploy` keeps your `BASE_URL`; its last health check still asks the Tailscale address and will report a failure.
+4. Set `BASE_URL` to exactly the address people type, for example `https://ops-server.example.ts.net`. The identity is only read when the request asks for that host, and a press must come from that origin.
+5. Set `WEB_TRUST_TAILSCALE_HEADERS=true`. The header is read only from the peers in `WEB_TRUSTED_PROXIES` (default `127.0.0.1`, `::1`). Behind Docker, Serve shows up as the gateway address of the compose network, so add that address.
+6. Map the logins to Slack user ids: `WEB_USERS={"alice@example.com": "U0123456"}`. A login that is not listed, or whose id is not in `SLACK_ALLOWED_USERS`, reads only.
+7. Set `WEB_ACTIONS=true`.
 
-The page `/setup` lists these steps and the others (Slack, on-call, AI, runner, ...) with their state. For the Slack app, create it from `deploy/slack-app-manifest.json` again or add the scope `app_mentions:read` and the event subscriptions `app_home_opened` and `app_mention` by hand, then reinstall the app. `@Pikett <question>` in the thread of an incident starts an analysis that answers the question; the App Home tab shows who is on call and what is open.
+**What you trust afterwards:** every process on the ops server (and every container that reaches the published port through the Docker gateway) can write the header and act as any listed person. If that is not acceptable, leave `WEB_ACTIONS` off and use Slack.
+
+The image starts uvicorn with `--no-proxy-headers`, so `X-Forwarded-For` cannot change the peer address the check looks at. If you start the service another way, pass that flag too, and do not set `FORWARDED_ALLOW_IPS`.
+
+Check it from another device of the tailnet: `curl -m 5 http://<tailscale-ip>:8030/health` must fail, and the incident page through the Serve address shows your login on a confirmation page. If you need a login of your own instead, the identity check in `app/web/identity.py` is the only place to change.
+
+The page `/setup` lists these steps and the others (Slack, on-call, AI, runner, ...) with their state, the on-call calendar and the runbook catalog. For the Slack app, create it from `deploy/slack-app-manifest.json` again or add the scope `app_mentions:read` and the event subscriptions `app_home_opened` and `app_mention` by hand, then reinstall the app. `@Pikett <question>` in the thread of an incident starts an analysis that answers the question and knows what the last one found; the App Home tab shows who is on call, what is open and what waits for an approval.

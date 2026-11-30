@@ -44,6 +44,7 @@
     {{ strip(c.strip, c.label) }}
     <span>{% if c.last_run %}{{ t('web.overview.last_run', ago=c.last_run | ago, at=c.last_run | local) }}{% else %}{{ t('web.overview.no_run') }}{% endif %}</span>
     <span>{{ c.cadence }}</span>
+    {% if c.hosts %}<span class="check-hosts">{% for host in c.hosts %}<a href="/servers/{{ host | urlencode }}">{{ host }}</a> {% endfor %}</span>{% endif %}
   </div>
 </article>
 {% endfor %}

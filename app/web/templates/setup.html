@@ -16,4 +16,17 @@
 </details></li>
 {% endfor %}
 </ol>
+
+<section aria-labelledby="rotation-title"><h2 id="rotation-title">{{ t('web.setup.calendar') }}</h2>
+{% if calendar %}<table>{% for name, start, end in calendar %}<tr><th>{{ start | local }}</th><td><strong>{{ name }}</strong> <span class="muted">{{ t('web.oncall.until', at=end | local) }}</span></td></tr>{% endfor %}</table>
+<p><a href="/oncall">{{ t('web.oncall.title') }}</a> · <a href="/oncall.ics">{{ t('web.oncall.ics') }}</a></p>
+{% else %}<p class="muted">{{ t('oncall.nobody') }}</p>{% endif %}
+</section>
+
+<section aria-labelledby="catalog-title"><h2 id="catalog-title">{{ t('web.setup.catalog') }}</h2>
+<ul class="steps">{% for r in runbooks %}<li class="card step"><strong>{{ r.title }}</strong> <code>{{ r.id }}</code> <span class="muted">{{ label('actions.risk', r.risk) }}</span>
+  <div>{% if r.servers %}{{ t('web.setup.runs_on') }} {% for host in r.servers %}<a href="/servers/{{ host | urlencode }}">{{ host }}</a> {% endfor %}{% else %}<span class="muted">{{ t('web.setup.runs_nowhere') }}</span>{% endif %}</div>
+  {% if r.applications %}<div class="muted">{{ t('web.setup.applications') }} {{ r.applications | join(', ') }}</div>{% elif r.servers and r.applications is not none %}<div class="muted">{{ t('web.setup.no_applications') }}</div>{% endif %}
+</li>{% endfor %}</ul>
+</section>
 {% endblock %}

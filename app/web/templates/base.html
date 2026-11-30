@@ -65,14 +65,16 @@
     @media (max-width: 560px) { .actions .btn { flex: 1 1 calc(50% - 10px); } .actions .btn.primary:first-child:nth-last-child(odd) { flex-basis: 100%; } }
     nav.links { display: flex; flex-wrap: wrap; gap: 4px 24px; }
     .top a.nav { min-height: 44px; display: inline-flex; align-items: center; }
-    @media (max-width: 560px) { nav.links { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; gap: 20px; } .curve-svg .axis { font-size: 20px; } }
     .curve-svg .axis { font-size: 10px; }
+    .press-detail { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; font-size: 13px; }
+    @media (max-width: 560px) { nav.links { flex-basis: 100%; gap: 0 20px; } .curve-svg .axis { font-size: 24px; } }
     h1.page, .detail > h1 { margin-top: 24px; margin-bottom: 12px; }
     .step summary { cursor: pointer; } .step summary strong { color: var(--fg); }
     .step summary::before { content: "▸"; color: var(--muted); } .step details[open] > summary::before { content: "▾"; }
     .key-band::before { opacity: 1; } details.analysis > summary, details.more > summary { min-height: 44px; display: flex; align-items: center; }
     .small { font-size: .88rem; }
-    ol.steps { list-style: none; padding: 0; margin: 16px 0; } .step summary { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; min-height: 32px; }
+    .steps { list-style: none; padding: 0; margin: 16px 0; } .step summary { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; min-height: 44px; }
+    details.analysis > summary { flex-wrap: wrap; column-gap: 8px; }
     .notice { background: var(--surface); border: 1px solid var(--ok); border-radius: var(--r); padding: 10px 14px; margin: 0 0 12px; }
     .summary { border-left: 6px solid var(--line); }
     .summary.tone-problem { border-left-color: var(--bad); } .summary.tone-warn { border-left-color: var(--serious); } .summary.tone-ok { border-left-color: var(--ok); }
@@ -154,7 +156,7 @@
 <body><main>
 <header class="top">
   <a class="brand" href="/ops"><img class="brand-icon" src="/static/pikett-icon.svg" alt="" width="24" height="24">{{ BRAND }}{% if VERSION %} <span class="brand-version">v{{ VERSION }}</span>{% endif %}</a>
-  <nav class="links" aria-label="{{ BRAND }}">
+  <nav class="links" aria-label="{{ t('web.nav.label') }}">
   <a class="nav" href="/ops"{% if nav == 'ops' %} aria-current="page"{% endif %}>{{ t('web.nav.overview') }}</a>
   <a class="nav" href="/ops/history"{% if nav == 'history' %} aria-current="page"{% endif %}>{{ t('web.nav.history') }}</a>
   <a class="nav" href="/ops/help"{% if nav == 'help' %} aria-current="page"{% endif %}>{{ t('web.nav.help') }}</a>

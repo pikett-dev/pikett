@@ -1,9 +1,12 @@
+from datetime import timedelta
+
 from sqlalchemy import select
 
-from app.models import ActionJob
+from app.incidents.schemas import AlertIn
+from app.models import ActionJob, Incident
 from app.notify.commands import Commands
 from app.notify.oncall_command import OnCallCommands
-from tests.fakes import EN
+from tests.fakes import EN, START
 from tests.test_analysis_service import open_incident
 from tests.test_runbook_approvals import HOST, approvals, jobs  # noqa: F401  (fixtures)
 
@@ -69,3 +72,22 @@ def test_the_help_lists_status_and_run() -> None:
 
     assert "/pikett status" in text and "/pikett run" in text
     assert OnCallCommands  # the oncall subcommand (swap) is in the same help
+
+
+async def test_status_shows_the_most_severe_then_the_newest_and_the_real_total(sessions, service) -> None:
+    severities = ["P3", "P1", "P1"] + ["P2"] * 15
+    for number, severity in enumerate(severities):
+        labels = {"alertname": f"Alert{number:02d}", "severity": severity, "host": f"app-{number}"}
+        await service.handle_alerts([AlertIn(labels=labels)])
+    async with sessions() as session, session.begin():
+        for number in range(len(severities)):
+            row = await session.get(Incident, number + 1)
+            row.started_at = START + timedelta(minutes=number)
+
+    text = await make(sessions).run("U_BOB", "status")
+
+    lines = [line for line in text.splitlines() if "/incidents/" in line]
+    assert EN.t("command.status.head", n=18) in text and text.endswith(EN.t("home.more", n=3))
+    assert len(lines) == 15
+    assert "Alert02" in lines[0] and "Alert01" in lines[1] and "Alert17" in lines[2]
+    assert "Alert00" not in text  # the P3 is the one that does not fit

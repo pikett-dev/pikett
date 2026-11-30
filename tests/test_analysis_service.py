@@ -2,7 +2,7 @@ import asyncio
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.agent.analyst import AnalysisOutcome, Analyst
 from app.agent.budget import Budget, MeteredLlm
@@ -17,7 +17,7 @@ from app.agent.service import (
 )
 from app.agent.tools import build_registry
 from app.agent.usage import LlmUsage
-from app.models import IncidentAnalysis
+from app.models import IncidentAnalysis, IncidentEvent
 from tests.fakes import EN, NOW, FakeChat, FakeLedger, FakeLogs, FakeMetrics, FakeTraces, ScriptedLlm, llm_reply
 from tests.test_analyst import LOG_LINE, search_logs, submit
 from tests.test_service import firing
@@ -455,3 +455,96 @@ async def test_a_result_is_not_sent_again_when_only_recording_it_failed(service,
     await analysis.tick()  # the recording works now, the reply is not repeated
     assert len(chat.replies) == 1
     assert (await rows(sessions))[0].posted_at is not None
+
+
+async def asked_events(sessions) -> list[str]:
+    async with sessions() as session:
+        found = await session.scalars(select(IncidentEvent).where(IncidentEvent.kind == "asked"))
+        return [event.detail for event in found]
+
+
+def sent(llm, call: int) -> str:
+    return str(llm.calls[call]["messages"][0]["content"])
+
+
+async def test_a_follow_up_question_gets_the_previous_result_and_is_recorded(service, sessions, chat, clock):
+    llm = ScriptedLlm([llm_reply(submit(evidence=[], summary="Pool exhausted", cause="Leak")), answer()])
+    analysis = make(sessions, chat, clock, llm=llm)
+    await open_incident(service)
+    assert await analysis.request(1, "U_ALICE") is None
+    await analysis.wait_idle()
+    assert await asked_events(sessions) == []  # no question, no event
+    async with sessions() as session, session.begin():  # only a result with evidence is handed on
+        await session.execute(update(IncidentAnalysis).values(verified=True))
+
+    clock.advance(timedelta(minutes=1))
+    question = "Did J\u00fcrgen change anything? alice@example.com"
+    assert await analysis.request(1, "U_ALICE", question=question) is None
+    await analysis.wait_idle()
+
+    assert "earlier analysis" not in sent(llm, 0)
+    assert "Result of the earlier analysis" in sent(llm, 1) and "Pool exhausted Leak" in sent(llm, 1)
+    assert "J\u00fcrgen" in sent(llm, 1) and "alice@example.com" not in sent(llm, 1)  # masked for the model
+    [detail] = await asked_events(sessions)
+    assert detail.startswith("U_ALICE: Did J\u00fcrgen") and "alice@example.com" not in detail  # and on the page
+
+
+async def test_a_question_after_a_failed_analysis_has_no_previous_result(service, sessions, chat, clock):
+    llm = ScriptedLlm([LlmError("down"), answer()])
+    analysis = make(sessions, chat, clock, llm=llm)
+    await open_incident(service)
+    await analysis.request(1, "U_ALICE")
+    await analysis.wait_idle()
+
+    clock.advance(timedelta(minutes=1))
+    await analysis.request(1, "U_ALICE", question="why?")
+    await analysis.wait_idle()
+
+    assert "why?" in sent(llm, 1) and "earlier analysis" not in sent(llm, 1)
+
+
+async def test_very_long_questions_and_results_are_cut(service, sessions, chat, clock):
+    llm = ScriptedLlm([answer()])
+    analysis = make(sessions, chat, clock, llm=llm)
+    await open_incident(service)
+    async with sessions() as session, session.begin():  # a stored result longer than what is handed on
+        session.add(
+            IncidentAnalysis(
+                incident_id=1,
+                requested_by="auto",
+                status="done",
+                verified=True,
+                started_at=clock(),
+                analysis={"summary": "slow " * 600, "cause": "never-handed-on"},
+            )
+        )
+
+    clock.advance(timedelta(minutes=1))
+    assert await analysis.request(1, "U_ALICE", question="why? " * 1000) is None
+    await analysis.wait_idle()
+
+    [detail] = await asked_events(sessions)
+    assert detail == "U_ALICE: " + ("why? " * 1000)[:600]
+    previous = sent(llm, 0).split("do not just repeat it): ")[1].splitlines()[0]
+    assert previous == ("slow " * 600)[:1000] and "never-handed-on" not in sent(llm, 0)
+
+
+async def test_a_refused_question_leaves_no_event(service, sessions, chat, clock):
+    release = asyncio.Event()
+
+    class Blocking(ScriptedLlm):
+        async def complete(self, **kwargs):
+            await release.wait()
+            return await super().complete(**kwargs)
+
+    await open_incident(service)
+    analysis = make(sessions, chat, clock, llm=Blocking([answer()]))
+    await analysis.request(1, "U_ALICE")
+
+    refused = await analysis.request(1, "U_BOB", question="why?")
+    unknown = await analysis.request(999, "U_BOB", question="why?")
+    release.set()
+    await analysis.wait_idle()
+
+    assert refused is not None and unknown is not None
+    assert await asked_events(sessions) == []

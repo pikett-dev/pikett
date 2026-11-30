@@ -4,13 +4,12 @@ Kept apart from Bolt like ButtonActions: it takes the text and answers with text
 Writing subcommands need a user on SLACK_ALLOWED_USERS; listing does not.
 """
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.actions.approvals import RunbookApprovals
 from app.i18n import Locale
+from app.incidents.queries import open_incidents
 from app.incidents.silences import SilenceError, SilenceService, parse_duration, parse_matchers
-from app.models import Incident
 from app.notify.blocks import escape
 from app.notify.oncall_command import OnCallCommands
 
@@ -50,20 +49,18 @@ class Commands:
         if self.sessions is None:
             return t("errors.starting")
         async with self.sessions() as session:
-            rows = (
-                await session.scalars(
-                    select(Incident).where(Incident.status == "open").order_by(Incident.started_at).limit(MAX_STATUS)
-                )
-            ).all()
+            rows, total = await open_incidents(session, MAX_STATUS)
         lines = [await self.oncall.run("", ["who"], allowed=False)] if self.oncall else []
         if not rows:
             return "\n".join([*lines, t("command.status.none")])
-        lines.append(t("command.status.head", n=len(rows)))
+        lines.append(t("command.status.head", n=total))
         for row in rows:
             who = t("command.status.owner", id=row.acked_by) if row.acked_by else t("command.status.unowned")
             link = f"{self.base_url.rstrip('/')}/incidents/{row.id}"
             title = escape(row.title)
             lines.append(t("command.status.line", id=row.id, level=row.severity, title=title, who=who, url=link))
+        if total > len(rows):
+            lines.append(t("home.more", n=total - len(rows)))
         return "\n".join(lines)
 
     async def _run(self, user_id: str, words: list[str]) -> str:

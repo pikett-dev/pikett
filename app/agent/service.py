@@ -13,6 +13,7 @@ box); the daily budget is checked per call, so this bounds how far parallel runs
 """
 
 import asyncio
+import html
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -25,10 +26,11 @@ from sqlalchemy.orm import aliased
 
 from app.agent.analyst import AnalysisOutcome, Analyst, IncidentContext
 from app.agent.budget import Budget, BudgetStatus
+from app.agent.masking import Masker
 from app.agent.pricing import money
 from app.i18n import Locale
 from app.incidents.memory import latest_backed_analysis
-from app.models import Incident, IncidentAlert, IncidentAnalysis
+from app.models import Incident, IncidentAlert, IncidentAnalysis, IncidentEvent
 from app.notify.base import ChatNotifier
 from app.notify.blocks import analysis_text, feedback_blocks, feedback_question, known_solution_text
 
@@ -65,7 +67,23 @@ def _attempts_used(runs: list[IncidentAnalysis]) -> bool:
     return len(automatic) - interrupted >= MAX_AUTO_ATTEMPTS or interrupted >= MAX_AUTO_ATTEMPTS
 
 
+MAX_PREVIOUS = 1000
 MAX_QUESTION = 600
+
+
+async def _previous(session: AsyncSession, incident_id: int) -> str:
+    """Summary and cause of the newest finished analysis of the incident, or ""."""
+    found = await session.scalar(
+        select(IncidentAnalysis.analysis)
+        .where(
+            IncidentAnalysis.incident_id == incident_id,
+            IncidentAnalysis.status == "done",
+            IncidentAnalysis.verified.is_(True),  # a result without evidence is not built on
+        )
+        .order_by(IncidentAnalysis.started_at.desc())
+        .limit(1)
+    )
+    return " ".join(str(found.get(key, "")) for key in ("summary", "cause")).strip()[:MAX_PREVIOUS] if found else ""
 
 
 class AnalysisService:
@@ -167,11 +185,21 @@ class AnalysisService:
                 labels=dict(incident.labels),
                 annotations=dict(incident.annotations),
                 question=question,
+                previous=await _previous(session, incident_id) if question else "",
             )
             row = IncidentAnalysis(
                 incident_id=incident_id, requested_by=requested_by, status="running", started_at=self._clock()
             )
             session.add(row)
+            if question:  # who asked what is part of the incident, like a button press
+                session.add(
+                    IncidentEvent(
+                        incident_id=incident_id,
+                        at=self._clock(),
+                        kind="asked",
+                        detail=f"{requested_by}: {Masker().mask(html.unescape(question))}",
+                    )
+                )
             try:
                 await session.commit()
             except IntegrityError as exc:

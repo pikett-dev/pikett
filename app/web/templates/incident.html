@@ -4,7 +4,8 @@
 {% block content %}
 <div class="detail">
 <p class="crumbs"><a href="/incidents">{{ t('web.incident.all') }}</a> · <a href="/ops/history">{{ t('web.incident.history') }}</a></p>
-<div id="live" data-src="/incidents/{{ incident.id }}/live" data-open="{{ 0 if resolved else 1 }}" data-interval="20">
+<p id="live-offline" class="notice" role="status" hidden>{{ t('web.incident.offline') }}</p>
+<div id="live" data-src="/incidents/{{ incident.id }}/live" data-open="{{ 1 if watch else 0 }}" data-interval="20">
 {% include "incident_live.html" %}
 </div>
 </div>

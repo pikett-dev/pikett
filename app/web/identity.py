@@ -8,6 +8,7 @@ decides what they may do, exactly as in Slack.
 
 import hashlib
 import hmac
+import time
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
@@ -15,6 +16,7 @@ from fastapi import HTTPException, Request
 
 LOGIN_HEADER = "tailscale-user-login"
 MAX_LOGIN = 200
+TOKEN_LIFETIME = 15 * 60  # seconds a confirmation page stays usable
 
 
 @dataclass(frozen=True)
@@ -33,7 +35,7 @@ class Access:
 
 
 def identify(request: Request) -> WebUser | None:
-    if not request.app.state.trust_tailscale_headers:
+    if not request.app.state.trust_tailscale_headers or not own_host(request):
         return None
     peer = request.client.host if request.client else ""
     if peer not in request.app.state.trusted_proxies:  # a direct caller can write the header itself
@@ -44,26 +46,54 @@ def identify(request: Request) -> WebUser | None:
     return WebUser(login, request.app.state.web_users.get(login))
 
 
+def web_origin(base_url: str) -> tuple[str, str]:
+    """(scheme, host[:port]) of BASE_URL the way a browser writes it: lower case, without a default port."""
+    parts = urlsplit(base_url)
+    netloc = parts.netloc.rpartition("@")[2].lower()
+    default = {"https": ":443", "http": ":80"}.get(parts.scheme, "")
+    return parts.scheme, netloc.removesuffix(default) if default else netloc
+
+
+def own_host(request: Request) -> bool:
+    """Whether the visitor asked for the name of BASE_URL. A page of another site that points its own name at this
+    service (DNS rebinding) arrives with its own name here, and gets no identity."""
+    host: str = request.headers.get("host", "").lower()
+    return host == str(request.app.state.web_origin[1])
+
+
 def access(request: Request) -> Access:
     state = request.app.state
     if not state.web_actions:
         return Access(None, False, "web.actions.off")
     user = identify(request)
     if user is None:
-        return Access(None, False, "web.actions.no_identity")
+        wrong_host = state.trust_tailscale_headers and not own_host(request)
+        return Access(None, False, "web.actions.wrong_host" if wrong_host else "web.actions.no_identity")
     if user.slack_id is None:
         return Access(user, False, "web.actions.unknown_user")
+    if user.slack_id not in state.settings.slack_allowed_users:  # no buttons that would only be refused
+        return Access(user, False, "web.actions.not_allowed")
     return Access(user, True)
 
 
-def csrf_token(request: Request, user: WebUser, scope: str) -> str:
-    """A token for one person and one thing to do (`ack:12`), valid until the service restarts."""
-    message = f"{user.login}|{scope}".encode()
+def _signature(request: Request, user: WebUser, scope: str, made: int) -> str:
+    message = f"{user.login}|{scope}|{made}".encode()
     return hmac.new(request.app.state.csrf_key, message, hashlib.sha256).hexdigest()
 
 
+def csrf_token(request: Request, user: WebUser, scope: str) -> str:
+    """A token for one person and one thing to do, valid for TOKEN_LIFETIME and until a restart."""
+    made = int(time.time())
+    return f"{made}.{_signature(request, user, scope, made)}"
+
+
 def csrf_ok(request: Request, user: WebUser, scope: str, given: str) -> bool:
-    return hmac.compare_digest(given.encode(), csrf_token(request, user, scope).encode())
+    made_text, _, signature = given.partition(".")
+    if not (made_text.isascii() and made_text.isdecimal() and len(made_text) <= 12):
+        return False
+    made = int(made_text)
+    expected = _signature(request, user, scope, made)
+    return hmac.compare_digest(signature.encode(), expected.encode()) and 0 <= time.time() - made <= TOKEN_LIFETIME
 
 
 def same_origin(request: Request) -> bool:
@@ -71,8 +101,10 @@ def same_origin(request: Request) -> bool:
     return bool(origin) and urlsplit(origin).netloc == request.headers.get("host")
 
 
-def require_same_origin(request: Request) -> None:
-    if not same_origin(request):
+def require_own_origin(request: Request) -> None:
+    """A press must come from a page of BASE_URL: Origin and Host alone would also agree under DNS rebinding."""
+    scheme, netloc = request.app.state.web_origin
+    if request.headers.get("origin", "").lower() != f"{scheme}://{netloc}" or not own_host(request):
         raise HTTPException(status_code=403, detail="cross-site request refused")
 
 

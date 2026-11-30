@@ -42,10 +42,13 @@
   {% endif %}
 </section>
 
-{% if proposed and access.can_act %}
+{% set open_fixes = fixes | selectattr('status', 'equalto', 'proposed') | list %}
+{% if (proposed or open_fixes) and access.can_act %}
 <section class="card waiting" aria-labelledby="waiting-title"><h2 id="waiting-title">{{ t('web.incident.approve_waiting') }}</h2>
-  {% for job in proposed %}<p><strong>{{ job.runbook }}</strong> {{ t('web.incident.on_host', host=job.host) }}{% if job.params %} <code>{{ job.params }}</code>{% endif %}
+  {% for job in proposed %}<p><strong>{{ job.runbook }}</strong> {{ t('web.incident.on_host', host=job.host) }}{% if params[job.id] %} <code>{{ params[job.id] }}</code>{% endif %}
     <a class="btn" href="/incidents/{{ incident.id }}/approve/{{ job.action_id }}">{{ t('web.actions.button.approve') }}</a></p>{% endfor %}
+  {% for fix in open_fixes %}<p><strong>{{ fix.repo }}</strong>: {{ fix.title }}
+    <a class="btn" href="/incidents/{{ incident.id }}/fixpr/{{ fix.id }}">{{ t('web.actions.button.fixpr') }}</a></p>{% endfor %}
 </section>
 {% endif %}
 
@@ -60,9 +63,9 @@
 <ol class="events tl">
   {% for e in timeline | reverse %}<li class="event tl-{{ e.tone }}">
     <span class="ev-time"><time datetime="{{ e.at.isoformat() }}" title="{{ e.at | local }}">{{ e.at | clock }}</time></span>
-    <span class="ev-mark">{{ m.icon({'ok': 'ok', 'bad': 'problem', 'warn': 'warn'}.get(e.tone, 'off'), 16) }}</span>
+    <span class="ev-mark">{{ m.icon({'ok': 'ok', 'bad': 'problem', 'warn': 'warn'}.get(e.tone, 'off'), 16) }}{% if e.tone != 'muted' %}<span class="sr">{{ t('web.timeline.tone.' ~ e.tone) }}</span>{% endif %}</span>
     <div class="ev-body"><div class="ev-title">{% if e.href %}<a href="{{ e.href }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</div>
-      {% if e.detail %}<div class="ev-sum muted">{% if e.detail.startswith('http') %}<a href="{{ e.detail }}">{{ e.detail }}</a>{% else %}{{ e.detail }}{% endif %}</div>{% endif %}
+      {% if e.detail %}<div class="ev-sum muted">{% if e.detail.startswith(('https://', 'http://')) and ' ' not in e.detail %}<a href="{{ e.detail }}">{{ e.detail }}</a>{% else %}{{ e.detail }}{% endif %}</div>{% endif %}
       <div class="ev-meta muted">{{ e.at | short_date }} · {{ label('web.incident.kind', e.kind) }}</div></div>
   </li>{% endfor %}
 </ol>
@@ -92,6 +95,8 @@
   <tr><th>{{ t('web.incident.long_term') }}</th><td>{{ a.fix_suggestion }}</td></tr>
   <tr><th>{{ t('web.incident.risk') }}</th><td>{{ a.risk }}</td></tr>
 </table>
+{% if access.can_act and run.status == 'done' and run.verified %}<p class="rate">{% for verdict in ('helpful', 'not_helpful') %}
+  <a class="btn" href="/incidents/{{ incident.id }}/rate/{{ run.id }}/{{ verdict }}">{{ t('web.actions.button.' ~ verdict) }}</a>{% endfor %}</p>{% endif %}
 {% endif %}
 </details>
 {% endfor %}
@@ -102,7 +107,7 @@
 {% if fixes %}
 <section><h2>{{ t('web.incident.fixprs') }}</h2>
 <table>
-  {% for fix in fixes %}<tr><th>{{ fix.created_at | local }}</th><td><strong>{{ fix.repo }}</strong>: {{ fix.title }} · <span class="{{ 'P1' if fix.status == 'failed' else 'muted' }}">{{ fix.status }}</span>
+  {% for fix in fixes %}<tr><th>{{ fix.created_at | local }}</th><td><strong>{{ fix.repo }}</strong>: {{ fix.title }} · <span class="{{ 'P1' if fix.status == 'failed' else 'muted' }}">{{ label('web.fix_status', fix.status) }}</span>
     {% if fix.approved_by %}<span class="muted">{{ t('web.incident.approved_by', who=people.get(fix.approved_by, fix.approved_by)) }}{% if fix.approved_at %}{{ t('web.incident.approved_at', at=fix.approved_at | local) }}{% endif %}</span>{% endif %}
     {% if fix.pr_url and fix.pr_url.startswith(('https://', 'http://')) %}<div><a href="{{ fix.pr_url }}">{{ fix.branch }}</a></div>{% endif %}
     {% if fix.error %}<div class="P1"><code>{{ fix.error }}</code></div>{% endif %}</td></tr>{% endfor %}
@@ -111,16 +116,16 @@
 {% if actions %}
 <section><h2>{{ t('web.incident.actions') }}</h2>
 <table>
-  {% for job in actions %}<tr id="action-{{ job.id }}"><th>{{ job.created_at | local }}</th><td><strong>{{ job.runbook }}</strong> {{ t('web.incident.on_host', host=job.host) }}{% if job.params %} <code>{{ job.params }}</code>{% endif %}
-    · <span class="{{ 'P1' if job.status in ('failed', 'rejected') else 'muted' }}">{{ job.status }}</span>
+  {% for job in actions %}<tr id="action-{{ job.id }}"><th>{{ job.created_at | local }}</th><td><strong>{{ job.runbook }}</strong> {{ t('web.incident.on_host', host=job.host) }}{% if params[job.id] %} <code>{{ params[job.id] }}</code>{% endif %}
+    · <span class="{{ 'P1' if job.status in ('failed', 'rejected') else 'muted' }}">{{ label('web.action_status', job.status) }}</span>
     {% if job.approved_by %}<span class="muted">{{ t('web.incident.approved_by', who=people.get(job.approved_by, job.approved_by)) }}{% if job.approved_at %}{{ t('web.incident.approved_at', at=job.approved_at | local) }}{% endif %}</span>{% endif %}
     {% if job.summary %}<div><code>{{ job.summary }}</code></div>{% endif %}
-    {% if job.verify_status %}<div class="{{ 'P1' if job.verify_status == 'red' else 'muted' }}">{{ t('web.incident.health', status=job.verify_status) }}{% if job.verify_detail %} · {{ job.verify_detail }}{% endif %}</div>{% endif %}</td></tr>{% endfor %}
+    {% if job.verify_status %}<div class="{{ 'P1' if job.verify_status == 'red' else 'muted' }}">{{ label('web.verify', job.verify_status) }}{% if job.verify_detail %} · {{ job.verify_detail }}{% endif %}</div>{% endif %}</td></tr>{% endfor %}
 </table></section>
 {% endif %}
 
 {% if alerts %}
-<details class="more"><summary>{{ t('web.incident.alerts', n=alerts | length) }}</summary>
+<details class="more" id="alerts"><summary>{{ t('web.incident.alerts', n=alerts | length) }}</summary>
 <table>
   <thead><tr><th>{{ t('web.incidents.alert') }}</th><th>{{ t('web.incidents.level') }}</th><th>{{ t('web.incidents.status') }}</th><th>{{ t('web.incidents.started') }}</th></tr></thead>
   {% for a in alerts %}<tr>
@@ -131,8 +136,8 @@
     <td>{{ a.started_at | local }}</td></tr>{% endfor %}
 </table></details>
 {% endif %}
-<details class="more"><summary>{{ t('web.incident.labels') }}</summary>
+<details class="more" id="labels"><summary>{{ t('web.incident.labels') }}</summary>
 {% if alertname %}<p>{{ t('web.incident.rule') }}: {% if rule %}<strong>{{ rule.name }}</strong> <span class="muted">{{ t('web.incident.rule_group', group=rule.group) }}</span>
   <div><code class="expr">{{ rule.expression }}</code></div>{% else %}{{ alertname }}{% endif %}</p>{% endif %}
 <table>{% for key, value in incident.labels.items() | sort %}<tr><th>{{ key }}</th><td><code>{{ value }}</code></td></tr>{% endfor %}</table></details>
-<p class="muted small" id="updated">{{ t('web.incident.updated', at=now | clock) }} · <a href="/incidents/{{ incident.id }}">{{ t('web.incident.reload') }}</a></p>
+<p class="muted small" id="updated" data-watch="{{ 1 if watch else 0 }}">{{ t('web.incident.updated', at=now | clock) }} · <a href="/incidents/{{ incident.id }}">{{ t('web.incident.reload') }}</a></p>

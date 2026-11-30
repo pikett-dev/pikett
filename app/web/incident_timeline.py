@@ -8,8 +8,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.agent.ports import Deployment
 from app.i18n import Locale
-from app.models import ActionJob, FixPr, IncidentAnalysis, IncidentEvent
+from app.models import ActionAudit, ActionJob, FixPr, IncidentAnalysis, IncidentEvent
 
 BAD_EVENTS = {"escalated", "reopened"}
 OK_EVENTS = {"resolved", "acked"}
@@ -18,7 +19,7 @@ OK_EVENTS = {"resolved", "acked"}
 @dataclass(frozen=True)
 class Entry:
     at: datetime
-    kind: str  # event, analysis, action, fix: picks the icon
+    kind: str  # event, analysis, action, fix, deploy, health: says where the line comes from
     title: str
     detail: str = ""
     tone: str = "muted"  # muted, ok, warn, bad: always shown with an icon and the text, never as colour alone
@@ -37,6 +38,8 @@ def build(
     actions: Sequence[ActionJob],
     fixes: Sequence[FixPr],
     people: dict[str, str],
+    deploys: Sequence[Deployment] = (),
+    checks: Sequence[ActionAudit] = (),
 ) -> list[Entry]:
     """All entries, oldest first."""
     t: Callable[..., str] = locale.t
@@ -70,7 +73,8 @@ def build(
             )
         if job.finished_at:
             bad = job.status in ("failed", "rejected")
-            title = t("web.timeline.action_finished", what=what, status=job.status)
+            status = locale.label("web.action_status", job.status)
+            title = t("web.timeline.action_finished", what=what, status=status)
             entries.append(Entry(job.finished_at, "action", title, job.summary, "bad" if bad else "ok", href))
     for fix in fixes:
         entries.append(Entry(fix.created_at, "fix", t("web.timeline.fix_proposed", repo=fix.repo), fix.title))
@@ -79,4 +83,18 @@ def build(
             entries.append(Entry(fix.approved_at, "fix", t("web.timeline.fix_approved", who=who), fix.title))
         if fix.pr_url and fix.finished_at:
             entries.append(Entry(fix.finished_at, "fix", t("web.timeline.fix_opened"), fix.pr_url, "ok"))
+    for deploy in deploys:
+        what = f"{deploy.service} {deploy.commit[:7]}".strip()
+        title = t("web.timeline.deploy", what=what)
+        entries.append(Entry(deploy.finished_at or deploy.created_at, "deploy", title, deploy.message[:200]))
+    jobs = {job.id: job for job in actions}
+    for check in checks:
+        job = jobs[check.job_id or 0]
+        result = check.event.removeprefix("verify_")
+        title = locale.label("web.verify", result)
+        tone = {"ok": "ok", "recovered": "ok", "red": "bad"}.get(result, "warn")
+        detail = check.detail
+        entries.append(
+            Entry(check.at, "health", f"{title}: {job.runbook} / {job.host}", detail, tone, f"#action-{job.id}")
+        )
     return sorted(entries, key=lambda entry: entry.at)

@@ -84,9 +84,12 @@ class Locale:
         total = int(delta.total_seconds() // 3600)
         return f"{total} h" if total < 48 else self.t("fmt.days", n=total // 24)
 
+    def mark(self, number: str) -> str:
+        """A written number with the decimal mark of the language."""
+        return number.replace(".", ",") if self.language == "de" else number
+
     def decimal(self, value: float, places: int = 1) -> str:
-        text = f"{value:.{places}f}"
-        return text.replace(".", ",") if self.language == "de" else text
+        return self.mark(f"{value:.{places}f}")
 
     def size(self, n: int) -> str:
         """en: 3.0 KB, de: 3,0 KB"""

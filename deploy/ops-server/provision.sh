@@ -141,8 +141,13 @@ cmd_deploy() {
   else
     sed -e "s|^TAILSCALE_IP=.*|TAILSCALE_IP=$ts_ip|" -e "s|^OPS_IMAGE=.*|OPS_IMAGE=pikett:latest|" \
       "$here/.env" | ssh "${ssh_opts[@]}" "$target" 'umask 077; cat > /opt/ops/deploy/ops-server/.env'
-    sed -e "s|^BASE_URL=.*|BASE_URL=http://$ts_ip:8030|" "$here/ops-service.env" \
-      | ssh "${ssh_opts[@]}" "$target" 'umask 077; cat > /opt/ops/deploy/ops-server/ops-service.env'
+    # With OPS_BIND_IP set, Serve is in front and BASE_URL is the operator's Serve address: leave it as it is.
+    bind_ip="$(sed -n 's/^OPS_BIND_IP=//p' "$here/.env" | head -n 1 | tr -d "\"' \r")"
+    if [ -n "$bind_ip" ]; then
+      cat "$here/ops-service.env"
+    else
+      sed -e "s|^BASE_URL=.*|BASE_URL=http://$ts_ip:8030|" "$here/ops-service.env"
+    fi | ssh "${ssh_opts[@]}" "$target" 'umask 077; cat > /opt/ops/deploy/ops-server/ops-service.env'
     # vmalert reads the webhook token from this file (compose secret); the service gets ALERT_TOKEN from .env. An
     # empty file is fine when ALERT_TOKEN is empty (no token required), but compose refuses to start without it.
     sed -n 's/^ALERT_TOKEN=//p' "$here/.env" | head -n 1 | tr -d '\n' \

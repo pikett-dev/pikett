@@ -1,0 +1,48 @@
+{% set p = facts.patches %}{% set i = facts.images %}{% set l = facts.lynis %}
+<section aria-labelledby="state-title"><h2 id="state-title">{{ t('web.server.state') }}</h2>
+{% if facts.empty and not resources %}<p class="muted">{{ t('web.server.nothing') }} <a href="/setup">{{ t('web.setup.title') }}</a></p>
+{% else %}
+{% if facts.unreadable %}<p class="P1" role="alert">{{ t('web.server.unreadable', kinds=facts.unreadable | join(', ')) }}</p>{% endif %}
+<dl class="facts sum-facts">
+  <dt>{{ t('web.server.patches') }}</dt>
+  <dd>{% if not p %}<span class="muted">{{ t('web.server.no_report') }}</span>
+    {% elif p.error %}<span class="P1">{{ p.error }}</span>
+    {% else %}{{ t('web.server.patch_run', at=p.ran_at | local, n=p.packages) if p.ran_at else t('web.server.patch_never') }}
+      {% if p.errors %}<div class="P1">{{ t('web.server.patch_errors', n=p.errors) }}</div>{% endif %}
+      {% if p.restart_pending %}<div>{{ t('web.server.restart_pending', services=p.restart_pending | join(', ')) }}</div>{% endif %}{% endif %}
+    {% if p %}<div class="muted small">{{ t('web.server.reported', at=p.at | local) }}</div>{% endif %}</dd>
+  <dt>{{ t('web.server.reboot') }}</dt>
+  <dd>{% if not p or p.error %}<span class="muted">{{ t('web.server.no_report') }}</span>
+    {% elif p.reboot_required %}<strong class="s-warn">{{ t('web.server.reboot_needed') }}</strong>{% if p.reboot_packages %} <span class="muted">{{ p.reboot_packages[:6] | join(', ') }}</span>{% endif %}
+    {% else %}{{ t('web.server.reboot_none') }}{% endif %}
+    {% if facts.reboot_planned %}<div>{{ t('web.server.reboot_planned', at=facts.reboot_planned | local) }}</div>{% endif %}</dd>
+  <dt>{{ t('web.server.images') }}</dt>
+  <dd>{% if not i %}<span class="muted">{{ t('web.server.no_check') }}</span>
+    {% elif i.error %}<span class="muted">{{ i.error }}</span>
+    {% else %}{{ t('web.server.images_count', total=i.total, outdated=i.outdated | length) }}
+      {% for image in i.outdated %}<div><code>{{ image }}</code></div>{% endfor %}{% endif %}
+    {% if i and i.at %}<div class="muted small">{{ t('web.server.reported', at=i.at | local) }}</div>{% endif %}</dd>
+  <dt>Lynis</dt>
+  <dd>{% if not l %}<span class="muted">{{ t('web.server.no_report') }}</span>
+    {% elif l.error or l.score is none %}<span class="P1">{{ l.error or t('security.lynis.no_score') }}</span>
+    {% else %}{{ t('web.server.lynis', score=l.score, warnings=l.warnings) }}{% endif %}
+    {% if l %}<div class="muted small">{{ t('web.server.reported', at=l.at | local) }}</div>{% endif %}</dd>
+  <dt>{{ t('web.server.runner') }}</dt>
+  <dd>{% if facts.runner %}{{ t('web.server.runner_seen', ago=facts.runner.last_seen_at | ago, at=facts.runner.last_seen_at | local) }}{% if facts.runner.version %} <span class="muted">{{ facts.runner.version }}</span>{% endif %}
+    {% else %}<span class="muted">{{ t('web.server.runner_none') }}</span>{% endif %}</dd>
+  <dt>{{ t('web.server.disk') }}</dt>
+  <dd>{% if resources and resources.disks %}{% for mount, used in resources.disks %}<div><code>{{ mount }}</code> <span class="{{ 's-warn' if used > 0.85 else '' }}">{{ t('web.server.used', percent=(used * 100) | round | int) }}</span></div>{% endfor %}
+    {% else %}<span class="muted">{{ t('web.server.no_metrics') }}</span>{% endif %}</dd>
+  <dt>{{ t('web.server.ram') }}</dt>
+  <dd>{% if resources and resources.ram is not none %}<span class="{{ 's-warn' if resources.ram > 0.9 else '' }}">{{ t('web.server.used', percent=(resources.ram * 100) | round | int) }}</span>
+    {% else %}<span class="muted">{{ t('web.server.no_metrics') }}</span>{% endif %}</dd>
+</dl>
+{% endif %}
+</section>
+<section aria-labelledby="logins-title"><h2 id="logins-title">{{ t('web.server.logins') }}</h2>
+{% set s = facts.logins %}
+{% if not s %}<p class="muted">{{ t('web.server.no_report') }}</p>
+{% elif s.error %}<p class="P1">{{ s.error }}</p>
+{% elif not s.recent %}<p class="muted">{{ t('web.server.no_logins') }}</p>
+{% else %}<table>{% for login in s.recent %}<tr><th>{{ login.at | local }}</th><td><strong>{{ login.user }}</strong> <code>{{ login.source }}</code> <span class="muted">{{ login.method }}</span></td></tr>{% endfor %}</table>{% endif %}
+</section>

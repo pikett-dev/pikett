@@ -14,17 +14,19 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.agent.errors import SourceError
-from app.agent.ports import ChangeSource, MetricSource
+from app.agent.ports import Deployment, MetricSource
+from app.web.incident_list import HOST_LABELS, SERVICE_LABELS
 
 log = logging.getLogger(__name__)
 
 WIDTH, HEIGHT = 640, 180
 PAD_LEFT, PAD_RIGHT, PAD_TOP, PAD_BOTTOM = 44, 12, 14, 22
-LEAD = timedelta(minutes=45)  # drawn before the incident started
-TAIL = timedelta(minutes=10)  # drawn after it resolved
+AROUND = timedelta(hours=1)  # drawn before and after the start of the incident
 MAX_POINTS = 160
 MAX_SERIES = 3
 TIMEOUT_SECONDS = 3.0
+_CONDITION_END = re.compile(r"\s(and|unless)\b", re.IGNORECASE)  # MetricsQL operators ignore case
+_OR = re.compile(r"\sor\b", re.IGNORECASE)
 _THRESHOLD = re.compile(r"^(?P<base>.+?)\s*(?P<op>>=|<=|==|!=|>|<)\s*(?P<value>-?\d+(?:\.\d+)?)\s*$", re.DOTALL)
 
 
@@ -57,13 +59,44 @@ class Curve:
     last: datetime
 
 
+def _top_level(text: str) -> str:
+    """`text` with everything inside brackets and quotes blanked, so only top-level words are found. Same length."""
+    out, depth, quote, escaped = [], 0, "", False
+    for char in text:
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "`":  # a raw string has no escapes
+                escaped = True
+            elif char == quote:
+                quote = ""
+            out.append("#")
+            continue
+        if char in "\"'`":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        out.append("#" if depth > 0 or quote or char in "()[]{}" else char)
+    return "".join(out)
+
+
 def split_threshold(expression: str) -> tuple[str, float | None]:
-    """`node_load1 > 4` -> (`node_load1`, 4.0). An expression that does not end in a comparison with a number is
-    returned as it is, without threshold."""
-    match = _THRESHOLD.match(expression.strip())
+    """`node_load1 > 4` -> (`node_load1`, 4.0). Of `a > 5 and b > 0` only the first condition is drawn: the rest
+    only gates the alert. An `or`, or no comparison with a number at the end, leaves the expression as it is."""
+    whole = expression.strip()
+    outline = _top_level(whole)
+    if _OR.search(outline):
+        return whole, None
+    gate = _CONDITION_END.search(outline)
+    first = whole[: gate.start()].strip() if gate else whole
+    while first.startswith("(") and first.endswith(")") and not _top_level(first).strip("#"):
+        first = first[1:-1].strip()
+    match = _THRESHOLD.match(first)
     if match:
         return match["base"], float(match["value"])
-    return expression.strip(), None
+    return whole, None
 
 
 def _label_text(metric: dict[str, str]) -> str:
@@ -72,13 +105,20 @@ def _label_text(metric: dict[str, str]) -> str:
 
 
 def pick_series(result: list[dict[str, Any]], labels: dict[str, str]) -> list[dict[str, Any]]:
-    """The series that fit the incident best (most labels equal), at most MAX_SERIES, without empty ones."""
+    """The series that fit the incident best (most labels equal), at most MAX_SERIES, without empty ones. A series
+    of another server or service is left out: drawn under this incident it would read as its own."""
 
     def score(item: dict[str, Any]) -> int:
         metric = item.get("metric", {})
         return sum(1 for key, value in labels.items() if metric.get(key) == value)
 
-    usable = [item for item in result if _values(item)]
+    def foreign(item: dict[str, Any]) -> bool:
+        metric = item.get("metric", {})
+        return any(
+            key in metric and key in labels and metric[key] != labels[key] for key in (*HOST_LABELS, *SERVICE_LABELS)
+        )
+
+    usable = [item for item in result if _values(item) and not foreign(item)]
     return sorted(usable, key=score, reverse=True)[:MAX_SERIES]
 
 
@@ -106,7 +146,7 @@ def _nice_ticks(low: float, high: float) -> tuple[float, float, list[float]]:
     return bottom, top, [bottom + i * step for i in range(count + 1)]
 
 
-def _number(value: float) -> str:
+def number_text(value: float) -> str:
     return f"{value:.0f}" if abs(value) >= 100 else f"{value:.3g}"
 
 
@@ -156,18 +196,23 @@ def build(
         start_x=x_of(max(started.timestamp(), t0)),
         end_x=x_of(resolved.timestamp()) if resolved and resolved.timestamp() <= t1 else None,
         markers=markers,
-        y_ticks=[(y_of(tick), _number(tick)) for tick in ticks],
+        y_ticks=[(y_of(tick), number_text(tick)) for tick in ticks],
         first=first,
         last=last,
     )
 
 
-class CurveSource:
-    """Reads the metric and the deploys for an incident. Both are optional: a missing source leaves its part out."""
+def deploys_of(deploys: list[Deployment] | None, labels: dict[str, str]) -> list[Deployment]:
+    """The finished deploys of the service an incident names."""
+    names = {labels.get(key) for key in SERVICE_LABELS} - {None, ""}
+    return [d for d in deploys or [] if d.service in names and d.status == "finished"]
 
-    def __init__(self, metrics: MetricSource, changes: ChangeSource | None) -> None:
+
+class CurveSource:
+    """Reads the metric for an incident. A missing or broken source leaves the curve out."""
+
+    def __init__(self, metrics: MetricSource) -> None:
         self._metrics = metrics
-        self._changes = changes
 
     async def for_incident(
         self,
@@ -176,9 +221,12 @@ class CurveSource:
         started: datetime,
         resolved: datetime | None,
         now: datetime,
+        deploys: list[Deployment] | None = None,
     ) -> Curve | None:
         try:
-            return await asyncio.wait_for(self._load(expression, labels, started, resolved, now), TIMEOUT_SECONDS)
+            return await asyncio.wait_for(
+                self._load(expression, labels, started, resolved, now, deploys or []), TIMEOUT_SECONDS
+            )
         except (SourceError, TimeoutError, OSError):
             log.warning("no curve for the incident page: the metric source did not answer")
             return None
@@ -187,32 +235,23 @@ class CurveSource:
             return None
 
     async def _load(
-        self, expression: str, labels: dict[str, str], started: datetime, resolved: datetime | None, now: datetime
+        self,
+        expression: str,
+        labels: dict[str, str],
+        started: datetime,
+        resolved: datetime | None,
+        now: datetime,
+        deploys: list[Deployment],
     ) -> Curve | None:
         base, threshold = split_threshold(expression)
-        first, last = started - LEAD, min((resolved or now) + TAIL, now)
+        first, last = started - AROUND, min(started + AROUND, now)
         if last - first < timedelta(minutes=5):
             return None
         step = max(15, math.ceil((last - first).total_seconds() / MAX_POINTS))
         data = await self._metrics.range(base, first, last, step)
         result = data.get("result", [])
         picked = pick_series(result if isinstance(result, list) else [], labels)
-        deploys = await self._deploys(labels)
+        markers = [(d.finished_at or d.created_at, f"{d.service} {d.commit[:7]}".strip()) for d in deploys]
         return build(
-            picked, first=first, last=last, started=started, resolved=resolved, threshold=threshold, deploys=deploys
+            picked, first=first, last=last, started=started, resolved=resolved, threshold=threshold, deploys=markers
         )
-
-    async def _deploys(self, labels: dict[str, str]) -> list[tuple[datetime, str]]:
-        names = {labels.get(key) for key in ("service.name", "service", "application")} - {None, ""}
-        if self._changes is None or not names:
-            return []
-        try:
-            found, _ = await self._changes.deployments()
-        except Exception:  # markers are a bonus: the curve stays
-            log.warning("could not read the deploys for the curve", exc_info=True)
-            return []
-        return [
-            (d.finished_at or d.created_at, f"{d.service} {d.commit[:7]}".strip())
-            for d in found
-            if d.service in names and not d.pull_request_id and d.status == "finished"
-        ]

@@ -52,6 +52,8 @@ from app.security.wiring import build_security
 from app.web import entities, incident_actions, legacy, pages, setup, silences
 from app.web import oncall as oncall_page
 from app.web.curve import CurveSource
+from app.web.deploys import DeployFeed
+from app.web.identity import web_origin
 from app.web.templating import STATIC_DIR, build_templates
 from runner.catalog import load_installed_catalog
 from runner.keys import private_key_from_b64
@@ -118,7 +120,7 @@ def create_app(
                     lambda: oncall.describe(clock()),
                     locale=locale,
                     with_analysis=agent is not None,
-                    home=HomeView(sessions, lambda: oncall.describe(clock()), locale, settings.base_url),
+                    home=HomeView(sessions, lambda: oncall.describe(clock()), locale, settings.base_url, clock),
                 )
             log_notifier = LogNotifier()
             active_chat: ChatNotifier = chat or slack or log_notifier
@@ -218,7 +220,10 @@ def create_app(
             app.state.inputs = build_inputs(settings)
             app.state.people = OnCallNames(oncall)
             app.state.oncall = oncall
-            app.state.curve = CurveSource(VictoriaMetrics(settings.victoria_metrics_url, client), changes)
+            app.state.metrics = VictoriaMetrics(settings.victoria_metrics_url, client)
+            app.state.deploys = DeployFeed(changes) if changes is not None else None
+            app.state.curve = CurveSource(app.state.metrics)
+            app.state.catalog = catalog
             app.state.rules = VmalertRules(client, settings.vmalert_url) if settings.vmalert_url else None
             app.state.runner_tokens = {h: t.get_secret_value() for h, t in settings.runner_tokens.items()}
             action_signals = Signals(sessions, service, clock)
@@ -311,7 +316,7 @@ def create_app(
         """No page may be framed by another site: a framed confirm button is a click the user did not mean."""
         response = await call_next(request)
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; script-src 'self'"
         return response
 
     app.state.alert_token = settings.alert_token.get_secret_value() if settings.alert_token else None
@@ -321,6 +326,7 @@ def create_app(
     app.state.curve_cache = {}
     app.state.web_users = dict(settings.web_users)
     app.state.trusted_proxies = set(settings.web_trusted_proxies)
+    app.state.web_origin = web_origin(settings.base_url)
     app.state.web_actions = settings.web_actions
     app.state.csrf_key = secrets.token_bytes(32)  # tokens end with the process; a form open over a restart is reloaded
     app.state.templates = build_templates(locale, settings.brand)

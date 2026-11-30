@@ -55,14 +55,8 @@ def runbook_prompt(catalog: Catalog, hosts: set[str], applications: dict[str, di
     return "\n".join(lines)
 
 
-def message(
-    locale: Locale, job: ActionJob, book: Runbook | None, applications: dict[str, str] | None = None
-) -> tuple[str, list[dict[str, Any]]]:
-    """The Slack message of a job in its current state.
-
-    `applications` maps a Coolify UUID to its name: the person approving has to see which application it is."""
-    title = book.text("title", locale.language) if book else job.runbook
-    risk = locale.label("actions.risk", book.risk) if book else ""
+def describe_params(locale: Locale, job: ActionJob, applications: dict[str, str] | None = None) -> str:
+    """What a job will act on, as the person approving has to see it: application names and the commit change."""
     shown = []
     for key, value in sorted(job.params.items()):
         if key in ("commit", "current"):  # shown as one change below
@@ -77,7 +71,18 @@ def message(
                 target=str(job.params["commit"])[:12],
             )
         )
-    params = ", ".join(shown)
+    return ", ".join(shown)
+
+
+def message(
+    locale: Locale, job: ActionJob, book: Runbook | None, applications: dict[str, str] | None = None
+) -> tuple[str, list[dict[str, Any]]]:
+    """The Slack message of a job in its current state.
+
+    `applications` maps a Coolify UUID to its name: the person approving has to see which application it is."""
+    title = book.text("title", locale.language) if book else job.runbook
+    risk = locale.label("actions.risk", book.risk) if book else ""
+    params = describe_params(locale, job, applications)
     head = locale.t("actions.head", title=title, host=job.host) + (f" ({params})" if params else "")
     head += f", {risk}" if risk else ""
     if job.status == "proposed":
@@ -184,7 +189,10 @@ class RunbookApprovals:
         except Exception:
             log.exception("posting the approval button of job %s failed", job.id)
             return self._locale.t("errors.post_failed")
-        await self._remember(job.id, self._state(job), channel, ts)
+        try:
+            await self._remember(job.id, self._state(job), channel, ts)
+        except Exception:  # the button is posted and works; only its later updates are lost
+            log.exception("remembering the message of job %s failed", job.id)
         return None
 
     async def _tell(self, channel: str, thread_ts: str, key: str, **values: str) -> None:

@@ -10,7 +10,11 @@
   <h1 id="entity-title">{{ entity.name }}</h1>
   <p class="muted sum-line">{{ t('web.entity.lead', open=open | length, days=days) }}</p>
   {{ m.strip(strip, entity.name) }}
+  {% set bad_days = strip | selectattr(1, 'equalto', 'failed') | list %}
+  {% if bad_days %}<p class="muted small">{{ t('web.entity.bad_days', days=bad_days | map(attribute=0) | map('short_date') | join(', ')) }}</p>{% endif %}
 </section>
+
+{% if entity.kind == 'server' %}{% include "entity_server.html" %}{% else %}{% include "entity_service.html" %}{% endif %}
 
 <h2>{{ t('web.entity.open') }}</h2>
 {% if open %}<ul class="attn">
@@ -30,6 +34,6 @@
 {% else %}<p class="muted">{{ t('web.entity.none_recent', days=days) }}</p>{% endif %}
 
 {% if entity.kind == 'server' and jobs %}<h2>{{ t('web.entity.runbooks') }}</h2>
-<table>{% for job in jobs %}<tr><th>{{ job.created_at | local }}</th><td><strong>{{ job.runbook }}</strong> · {{ job.status }}{% if job.summary %}<div><code>{{ job.summary }}</code></div>{% endif %}{% if job.incident_id %} <a href="/incidents/{{ job.incident_id }}#action-{{ job.id }}">#{{ job.incident_id }}</a>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+<table>{% for job in jobs %}<tr><th>{{ job.created_at | local }}</th><td><strong>{{ job.runbook }}</strong> · {{ label('web.action_status', job.status) }}{% if job.summary %}<div><code>{{ job.summary }}</code></div>{% endif %}{% if job.incident_id %} <a href="/incidents/{{ job.incident_id }}#action-{{ job.id }}">#{{ job.incident_id }}</a>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
 </div>
 {% endblock %}

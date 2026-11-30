@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from app.i18n import Locale
 from app.notify.blocks import evidence_note
 from app.security.help import all_help
+from app.web.curve import number_text
 from app.web.evidence import evidence_link
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -48,6 +49,8 @@ def build_templates(locale: Locale, brand: str) -> Jinja2Templates:
     env.filters["ago"] = _blank_if_none(lambda moment: locale.ago(moment, datetime.now(UTC)))
     env.filters["duration"] = lambda delta: locale.duration(delta) if delta is not None else ""
     env.filters["short_date"] = locale.day_of
+    env.filters["mark"] = locale.mark
+    env.filters["num"] = lambda value: locale.mark(number_text(value))
     env.filters["items_of"] = lambda servers: {name: name for name in servers}
     env.globals.update(
         t=locale.t,

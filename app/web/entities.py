@@ -1,19 +1,22 @@
 """One page per server and one per service: what is open, what happened lately, what is muted.
 
 Both read the labels of the incidents (`host`, `service.name`, ...), the same ones the incident list shows, so there is
-no list of servers or services to keep: a name that has had an incident has a page; any other name shows the empty page.
+no list of servers or services to keep: every name has a page, and a part with no data says so. The server page adds
+what the collector and the runner reported, the service page error rate, p95 and deploys.
 """
 
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.incidents.silences import SilenceService
 from app.models import ActionJob, Incident, Silence
+from app.web import server_facts, service_facts
 from app.web.activity import people_names
 from app.web.incident_list import HOST_LABELS, SERVICE_LABELS, IncidentRow, to_row
 from app.web.templating import render
@@ -44,13 +47,12 @@ async def _page(request: Request, entity: Entity) -> HTMLResponse:
         open_rows = (
             await session.scalars(select(Incident).where(fits, Incident.status == "open").order_by(Incident.started_at))
         ).all()
+        closed = (fits, Incident.status != "open", Incident.started_at > since)
         past = (
-            await session.scalars(
-                select(Incident)
-                .where(fits, Incident.status != "open", Incident.started_at > since)
-                .order_by(Incident.started_at.desc())
-            )
+            await session.scalars(select(Incident).where(*closed).order_by(Incident.started_at.desc()).limit(RECENT))
         ).all()
+        total = await session.scalar(select(func.count()).select_from(Incident).where(*closed)) or 0
+        started = (await session.scalars(select(Incident.started_at).where(fits, Incident.started_at > since))).all()
         jobs = (
             (
                 await session.scalars(
@@ -65,8 +67,18 @@ async def _page(request: Request, entity: Entity) -> HTMLResponse:
         )
     windows: SilenceService | None = getattr(request.app.state, "windows", None)
     muted = [w for w in (await windows.listing(ended_days=0))[0] if _matches(entity, w)] if windows else []
-    days_with_incident = {i.started_at.astimezone(request.app.state.locale.tz).date() for i in (*open_rows, *past)}
-    today = now.astimezone(request.app.state.locale.tz).date()
+    tz = request.app.state.locale.tz
+    days_with_incident = {moment.astimezone(tz).date() for moment in (*started, *(i.started_at for i in open_rows))}
+    today = now.astimezone(tz).date()
+    facts = resources = service = None
+    metrics = getattr(request.app.state, "metrics", None)
+    if entity.kind == "server":
+        async with sessions() as session:
+            facts, resources = await asyncio.gather(
+                server_facts.load(session, entity.name, tz), server_facts.resources(metrics, entity.name, now)
+            )
+    else:
+        service = await service_facts.load(metrics, getattr(request.app.state, "deploys", None), entity.name, now)
     strip = [
         (day, "failed" if day in days_with_incident else "ok")
         for day in (today - timedelta(days=n) for n in range(DAYS - 1, -1, -1))
@@ -75,8 +87,11 @@ async def _page(request: Request, entity: Entity) -> HTMLResponse:
     context = {
         "entity": entity,
         "open": open_now,
-        "recent": [to_row(i, now) for i in past[:RECENT]],
-        "more": max(len(past) - RECENT, 0),
+        "recent": [to_row(i, now) for i in past],
+        "more": max(total - RECENT, 0),
+        "facts": facts,
+        "resources": resources,
+        "service": service,
         "muted": muted,
         "jobs": jobs,
         "strip": strip,

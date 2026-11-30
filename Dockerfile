@@ -25,4 +25,4 @@ RUN useradd -r -u 10001 ops && install -d -o 10001 -g 10001 -m 700 /var/lib/pike
 USER 10001
 EXPOSE 8030
 HEALTHCHECK CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8030/health')"
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8030"]
+CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8030", "--no-proxy-headers"]

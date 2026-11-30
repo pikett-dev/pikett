@@ -9,7 +9,8 @@ from app.config import Settings
 from app.main import create_app
 from app.models import IncidentAnalysis
 from app.rules import RuleInfo
-from app.web.curve import CurveSource, build, pick_series, split_threshold
+from app.web.curve import CurveSource, build, deploys_of, pick_series, split_threshold
+from app.web.deploys import DeployFeed
 from tests.fakes import ALICE, BOB, START, Clock, FakeChat, FakePager
 from tests.test_api import ALERT
 from tests.test_rules import FakeRules
@@ -41,7 +42,7 @@ def test_the_series_of_the_incident_come_first_and_broken_points_are_dropped() -
 
     picked = pick_series(result, {"host": "app-1"})
 
-    assert [p["metric"]["host"] for p in picked] == ["app-1", "other"]
+    assert [p["metric"]["host"] for p in picked] == ["app-1"]  # another server's series is not this incident's
 
 
 def test_the_curve_has_a_path_a_threshold_and_only_the_deploys_inside_the_window() -> None:
@@ -102,9 +103,10 @@ class Changes:
 async def test_the_source_queries_without_the_comparison_and_reads_deploys_of_the_service() -> None:
     metrics = Metrics([series("app-1", [1, 2, 3, 4])])
 
-    curve = await CurveSource(metrics, Changes()).for_incident(
-        "load > 4", {"host": "app-1", "service.name": "core"}, NOW - timedelta(minutes=30), None, NOW
-    )
+    labels = {"host": "app-1", "service.name": "core"}
+    deploys = deploys_of(await DeployFeed(Changes()).read(), labels)
+
+    curve = await CurveSource(metrics).for_incident("load > 4", labels, NOW - timedelta(minutes=30), None, NOW, deploys)
 
     assert metrics.queries == ["load"]
     assert curve is not None and curve.threshold == 4.0
@@ -112,10 +114,7 @@ async def test_the_source_queries_without_the_comparison_and_reads_deploys_of_th
 
 
 async def test_a_broken_metric_source_leaves_the_curve_out_without_an_error() -> None:
-    assert (
-        await CurveSource(Metrics(fail=True), None).for_incident("x > 1", {}, NOW - timedelta(hours=1), None, NOW)
-        is None
-    )
+    assert await CurveSource(Metrics(fail=True)).for_incident("x > 1", {}, NOW - timedelta(hours=1), None, NOW) is None
 
 
 @pytest.fixture
@@ -169,10 +168,9 @@ def test_without_an_analysis_the_next_step_says_so_and_the_live_part_is_a_fragme
 
 def test_the_page_shows_the_curve_with_a_table_fallback_when_the_rule_and_metric_are_known(client) -> None:
     client.app.state.rules = FakeRules(RuleInfo("AppServerSilent", "hosts", "load > 4"))
-    base = datetime.now(UTC).timestamp() - 3000
+    base = datetime(2026, 10, 19, 9, 30, tzinfo=UTC).timestamp()  # inside the hour around the start of ALERT
     metrics = Metrics([{"metric": {"host": "app-1"}, "values": [[base + i * 60, str(i)] for i in range(40)]}])
-    client.app.state.curve = CurveSource(metrics, None)
+    client.app.state.curve = CurveSource(metrics)
 
     page = client.get("/incidents/1").text
-
-    assert 'class="curve-svg"' in page and "Values as a table" in page and "Threshold 4.0" in page
+    assert 'class="curve-svg"' in page and "Values as a table" in page and "Threshold 4</text>" in page
