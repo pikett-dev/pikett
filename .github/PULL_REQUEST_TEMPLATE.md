@@ -1,10 +1,30 @@
-## What changes
+## Purpose and risk tier
 
-<!-- What does this change for someone who runs Pikett? New settings, migrations, alerts, UI? -->
+<!-- What does this change for someone who runs Pikett? New settings, migrations, alerts, UI?
+     Link the issue. Risk tier: Low, Medium or High (see "Risk tiers" in CLAUDE.md); if unsure, pick the higher one. -->
 
-## Why
+## Test evidence
 
-<!-- Link the issue if there is one. -->
+<!-- Command, output, number of tests. -->
+
+## Decisions
+
+<!-- What you chose, what you rejected, and why. -->
+
+## Deviations from spec or plan
+
+<!-- "none" if there are none or there is no spec. -->
+
+## Review findings
+
+<!-- Findings of your own or an AI review, if you ran one. Severity: important or minor (see REVIEW.md). -->
+
+| Severity | Finding | Fixed or rejected | Reason |
+| --- | --- | --- | --- |
+
+## Reading order
+
+<!-- Which files to read first. Changed tests come first. -->
 
 ## Checklist
 
