@@ -29,7 +29,8 @@ Python 3.12+, FastAPI, pydantic-settings, SQLAlchemy async on Postgres 18, Slack
 - Fetch live docs before using the Anthropic API, Slack Bolt, VictoriaLogs/Traces, Alloy, Coolify or Bitbucket APIs.
 - Keep modules small; maintain modularity even for small features.
 - Every container setup has its own `COMPOSE_PROJECT_NAME` / compose `name:`.
-- Never deploy, publish a release, merge, tag or push `main`. Commit (Conventional Commits) on a feature branch; push it and open a pull request only after the maintainer confirms each time.
+- Never deploy, publish a release, merge or push `main` or tags. Commit (Conventional Commits) on a feature branch; push it and open a pull request only after the maintainer confirms each time.
+- **Releases.** Recommend a release when changes that matter to an operator (features, fixes, migrations, settings) are on `main` since the last tag: name the version (Semantic Versioning), what is in it and the upgrade steps. After a yes, make the release commit (`chore: release X.Y.Z`: `pyproject.toml`, `uv.lock`, `CHANGELOG.md`) and the annotated tag `vX.Y.Z` with that message; the maintainer pushes both.
 - Reuse what exists first. Touch only what was asked for. Never weaken a test to make it pass.
 
 ## Workflow
