@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-01
+
 Schema changes: migrations `018_incident_alert.sql`, `019_silence.sql`, `020_oncall.sql` and `021_escalation.sql` (new tables and columns; the way back is in `app/migrations/down/`, run by hand). New optional settings `PAGE_REPEAT_MINUTES`, `ALERT_SUPPRESSIONS`, `ESCALATION`, `CALL_WEBHOOK_URL`, `CALL_WEBHOOK_TOKEN`, `DEPLOY_WINDOWS`, `WEB_WRITE_TOKEN`, `RULES_DIR`, `INPUT_SENTRY_SECRET`, `INPUT_GLITCHTIP_TOKEN`, `INPUT_GITHUB_SECRET`, `INPUT_BITBUCKET_SECRET`, `INPUT_CI_BRANCHES` and `COOLIFY_DEPLOY_ALERTS`. New Slack slash command `/pikett`: add it to your Slack app (see `deploy/slack-app-manifest.json`, the text of the command is escaped so that a mention arrives as an ID) to use it. Update the ops service and the runners together (see the `redeploy_previous` entry). Recreate the ops service to pick up the new mount and variables from compose.
 
 - The development workflow is written down: risk tiers, review rules (`REVIEW.md`), spec and plan templates (`specs/README.md`) and new pull request fields.
