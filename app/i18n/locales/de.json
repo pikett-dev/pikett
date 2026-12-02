@@ -962,6 +962,7 @@
   "home.no_approvals": "Nichts wartet.",
   "home.approval.runbook": "Runbook *{runbook}* auf `{host}`",
   "home.approval.fix": "Fix-Pull-Request für `{repo}`: {title}",
+  "home.approval.reboot": "Neustart von `{host}`: {when}",
   "mention.failed": "Das hat nicht geklappt. Bitte noch einmal versuchen.",
   "home.title": "Pikett",
   "home.open": "Offene Incidents ({n})",

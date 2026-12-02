@@ -48,7 +48,7 @@ from app.oncall import OnCall, utcnow
 from app.oncall_store import OnCallNames, OnCallProvider, OnCallStore
 from app.rules import VmalertRules
 from app.security.signals import Signals
-from app.security.wiring import build_security
+from app.security.wiring import build_security, reboot_rules
 from app.web import entities, incident_actions, legacy, pages, reboots, setup, silences
 from app.web import oncall as oncall_page
 from app.web.curve import CurveSource
@@ -120,7 +120,14 @@ def create_app(
                     lambda: oncall.describe(clock()),
                     locale=locale,
                     with_analysis=agent is not None,
-                    home=HomeView(sessions, lambda: oncall.describe(clock()), locale, settings.base_url, clock),
+                    home=HomeView(
+                        sessions,
+                        lambda: oncall.describe(clock()),
+                        locale,
+                        settings.base_url,
+                        clock,
+                        reboot_rules=reboot_rules(settings),
+                    ),
                 )
             log_notifier = LogNotifier()
             active_chat: ChatNotifier = chat or slack or log_notifier

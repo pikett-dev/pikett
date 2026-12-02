@@ -962,6 +962,7 @@
   "home.no_approvals": "Nothing is waiting.",
   "home.approval.runbook": "Runbook *{runbook}* on `{host}`",
   "home.approval.fix": "Fix pull request for `{repo}`: {title}",
+  "home.approval.reboot": "Reboot of `{host}`: {when}",
   "mention.failed": "That did not work. Please try again.",
   "home.title": "Pikett",
   "home.open": "Open incidents ({n})",
