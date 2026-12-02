@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 
 import pytest
@@ -124,10 +125,14 @@ async def test_the_p1_closes_when_the_urls_answer_again(jobs, verifier, health, 
 
 
 async def test_a_reboot_gets_a_longer_grace_period(jobs, verifier, health, sessions, clock, chat) -> None:
-    async with sessions() as session, session.begin():
-        session.add(RebootRequest(host=HOST, requested_at=START, status="approved", token="x"))  # noqa: S106
+    request_id = await approve_reboot(sessions, START)
     job = await jobs.propose(
-        "reboot_scheduled", {"reboot_request": 1}, HOST, "system", approved_by="U", reboot_request_id=1
+        "reboot_scheduled",
+        {"reboot_request": request_id},
+        HOST,
+        "system",
+        approved_by="U",
+        reboot_request_id=request_id,
     )
     await jobs.claim(HOST)
     await jobs.started(HOST, job.action_id)
@@ -364,3 +369,61 @@ async def test_a_reboot_job_of_a_request_that_is_no_longer_approved_never_starts
     [job] = await all_jobs(sessions)
     assert job.status == "expired"
     assert f"the reboot request is {status}" in await audit_details(jobs, job.id)
+
+
+async def test_a_runner_does_not_wait_while_the_reboot_question_is_updated(sessions, jobs, reboots, clock) -> None:
+    request_id = await approve_reboot(sessions, START)
+    await RebootJobs(reboots, jobs, clock).tick()
+    async with sessions() as session, session.begin():
+        await session.get(RebootRequest, request_id, with_for_update=True)  # held while Slack answers
+        envelope = await asyncio.wait_for(jobs.claim(HOST), 5)
+        await asyncio.wait_for(jobs.started(HOST, envelope["job"]["action_id"]), 5)
+
+    assert (await all_jobs(sessions))[0].status == "running"
+
+
+async def test_a_start_that_waits_past_the_window_is_refused(sessions, jobs, reboots, clock) -> None:
+    await job_just_before_the_end(sessions, jobs, reboots, clock)
+    action_id = (await jobs.claim(HOST))["job"]["action_id"]
+    async with sessions() as session, session.begin():
+        await session.scalar(select(ActionJob).where(ActionJob.action_id == action_id).with_for_update())
+        start = asyncio.create_task(jobs.started(HOST, action_id))
+        await asyncio.sleep(0.3)  # the start now waits for the row
+        clock.advance(timedelta(minutes=2))
+
+    with pytest.raises(ActionError):
+        await start
+
+
+async def test_a_job_that_outlasts_its_window_is_not_delivered(sessions, jobs, reboots, clock) -> None:
+    request_id = await approve_reboot(sessions, START)
+    clock.advance(GRACE - timedelta(minutes=1))
+    job = await jobs.propose(
+        "reboot_scheduled",
+        {"reboot_request": request_id},
+        HOST,
+        "system",
+        approved_by="U",
+        reboot_request_id=request_id,
+    )
+    async with sessions() as session, session.begin():  # as a job made before this release: valid beyond the window
+        (await session.get(ActionJob, job.id)).expires_at = START + GRACE + timedelta(minutes=14)
+    clock.advance(timedelta(minutes=2))
+
+    assert await jobs.claim(HOST) is None
+    assert await audit_details(jobs, job.id) == ["the window of the approval has ended"]
+
+
+async def test_a_repeated_start_of_a_withdrawn_reboot_is_refused(sessions, jobs, reboots, clock) -> None:
+    request_id = await approve_reboot(sessions, START)
+    await RebootJobs(reboots, jobs, clock).tick()
+    action_id = (await jobs.claim(HOST))["job"]["action_id"]
+    await jobs.started(HOST, action_id)
+    await jobs.started(HOST, action_id)  # a retry while the approval stands
+    async with sessions() as session, session.begin():
+        (await session.get(RebootRequest, request_id)).status = "obsolete"
+
+    with pytest.raises(ActionError):
+        await jobs.started(HOST, action_id)
+
+    assert (await all_jobs(sessions))[0].status == "expired"
