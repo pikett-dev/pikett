@@ -48,6 +48,8 @@ Python 3.12+, FastAPI, pydantic-settings, SQLAlchemy async on Postgres 18, Slack
 
 An agent may raise a tier, never lower it. If in doubt, the higher tier applies.
 
+What the maintainer reads: Low the pull request text and the test evidence; Medium also the changed tests, the deviations, the scenario check and samples of the diff; High the whole diff, changed tests first.
+
 ### Stops
 
 The issue states the intent.
@@ -67,6 +69,21 @@ The issue states the intent.
 Fix every finding or reject it with a reason. Rules for reviewers: `REVIEW.md`. Documentation-only changes need no `/code-review` or `/simplify`.
 
 Add a line to `CHANGELOG.md` under "Unreleased".
+
+### Completion report
+
+The last phase, after the review and before the pull request.
+
+- **Medium and High:** write `specs/<issue>/REPORT.md` (template in `specs/README.md`) and commit it on the branch.
+- **Low and clear bugs** (also High bugs): no file. Deviations, verdict, test evidence and run time go into the pull request text.
+
+Deviations from the plan come first. A deviation is a different dependency or version, data model or interface, a missing or extra function, a changed flow, or an unmet non-functional requirement, also when a reviewer caused it. Compare with the plan as approved (the commit where its status became APPROVED), not with later updates of `PLAN.md`. Without a plan, compare with the issue or the diagnosis.
+
+Then the verdict: **SAFE TO MERGE** (the reading the tier asks for is enough), **NEEDS WORK** (open points before the merge) or **HIGH RISK** (the maintainer reads everything). It approves nothing and can only widen the reading.
+
+When the pull request is open, the issue comment also names the verdict, the number of deviations and where the report is (Low and clear bugs: the pull request). Accepting deviations and merging stay with the maintainer.
+
+This repository is public: evidence uses placeholders, and logs and screenshots are checked for everything the first rule under "Rules" lists before they are committed.
 
 ### Bugs
 

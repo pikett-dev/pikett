@@ -43,7 +43,7 @@ uv run pytest
 
 ## Pull requests
 
-- Fill in the fields of the pull request template. Maintainers and their agents also follow the risk tiers in `CLAUDE.md` and the rules in `REVIEW.md`; from you we need tests, the gate and those fields. For the risk tier: High touches security, approvals, masking, migrations or deployment; Low is documentation; everything else is Medium.
+- Fill in the fields of the pull request template. Maintainers and their agents also follow the risk tiers in `CLAUDE.md` and the rules in `REVIEW.md`; from you we need tests, the gate and those fields ("Verdict and report" stays empty), no completion report. For the risk tier: High touches security, approvals, masking, migrations or deployment; Low is documentation; everything else is Medium.
 - One topic per pull request. Describe what changes for an operator: new settings, new migrations, changed alerts.
 - Add a line to `CHANGELOG.md` under "Unreleased".
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `chore:`).
