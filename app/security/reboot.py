@@ -45,6 +45,9 @@ REASON_LIMIT = 200  # characters of the package list a request keeps
 # message or channel must not be retried forever. Open requests have no such limit.
 REFRESH_FOR = timedelta(days=14)
 UPGRADED = "before-022"  # `slack_state` of requests that were finished before the column existed: left alone
+# The pauses after a posting attempt, the last one repeating. Slack may have taken a message although the call failed,
+# so trying every few minutes could fill the channel with copies.
+POST_PAUSES = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
 
 
 def next_window(now: datetime, tz: tzinfo, at: time = REBOOT_AT) -> datetime:
@@ -253,9 +256,11 @@ class RebootQuestions(CheckBase):
 
     async def _post(self, request_id: int) -> None:
         # The row stays locked while Slack answers, so a report and the periodic step cannot both post it. A failure
-        # rolls the attempt back as a whole: the row waits for the next try, without window or validity.
+        # rolls the post back as a whole: the row waits for the next try, without window or validity.
         host = "?"
         try:
+            if not await self._claim_attempt(request_id):
+                return
             async with self._sessions() as session, session.begin():
                 request = await session.get(RebootRequest, request_id, with_for_update=True)
                 if request is None or request.status != "asked" or request.slack_ts is not None:
@@ -269,7 +274,21 @@ class RebootQuestions(CheckBase):
                 request.slack_channel, request.slack_ts = await self._chat.post_ops_message(text, blocks)
                 request.slack_state = _fingerprint(text, blocks)
         except Exception:
-            log.exception("posting the reboot question %s for %s failed, retrying", request_id, host)
+            log.exception("posting the reboot question %s for %s failed, retrying later", request_id, host)
+
+    async def _claim_attempt(self, request_id: int) -> bool:
+        """Count a posting attempt and set the earliest time of the next one. Committed before Slack is called, so an
+        attempt that fails, or never returns, counts too."""
+        async with self._sessions() as session, session.begin():
+            request = await session.get(RebootRequest, request_id, with_for_update=True)
+            now = self._clock()
+            if request is None or request.status != "asked" or request.slack_ts is not None:
+                return False
+            if request.next_post_at is not None and now < request.next_post_at:
+                return False
+            request.post_attempts += 1
+            request.next_post_at = now + POST_PAUSES[min(request.post_attempts, len(POST_PAUSES)) - 1]
+        return True
 
     async def approve(self, value: str, user_id: str) -> str | None:
         """The button press of an allowed user. Returns an error text, or None when approved."""

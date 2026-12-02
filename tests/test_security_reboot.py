@@ -509,3 +509,36 @@ async def test_a_server_without_a_runner_is_asked_without_a_button(reboots, butt
     pressed = await buttons.handle_reboot("U_ALICE", f"{request.id}:{request.token}")
     assert pressed == EN.t("errors.reboot_no_runner")
     assert (await requests(sessions))[0].status == "asked"
+
+
+async def test_a_failing_post_is_tried_again_after_growing_pauses(reboots, sessions, chat, clock, monkeypatch):
+    attempts = []
+    send = chat.post_ops_message
+
+    async def delivered_but_timed_out(*args):
+        attempts.append(clock.now)
+        await send(*args)
+        raise TimeoutError
+
+    monkeypatch.setattr(chat, "post_ops_message", delivered_but_timed_out)
+    await patches(reboots, clock)
+    for _ in range(3 * 24 * 12):  # three days of periodic steps, every five minutes
+        clock.advance(timedelta(minutes=5))
+        await reboots.periodic(clock.now)
+
+    pauses = [later - earlier for earlier, later in zip(attempts, attempts[1:], strict=False)]
+    assert pauses[:3] == [timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4)]
+    assert all(pause >= timedelta(hours=24) for pause in pauses[3:])
+    assert len([a for a in attempts if a < SATURDAY + timedelta(hours=24)]) == 4
+    assert all(8 <= attempt.astimezone(TZ).hour < 21 for attempt in attempts)
+    assert (await requests(sessions))[0].post_attempts == len(attempts)
+
+    monkeypatch.undo()  # Slack works again: no manual step
+    clock.advance(timedelta(days=2))
+    await reboots.periodic(clock.now)
+    delivered = button_value(chat)
+    assert (await requests(sessions))[0].slack_ts == f"m-{len(chat.messages)}"
+    orphans = [blocks[1]["elements"][0]["value"] for _, blocks in chat.messages[:-1]]
+    assert delivered not in orphans
+    for orphan in orphans:
+        assert await reboots.approve(orphan, "U_ALICE") == EN.t("errors.approval_unknown")
