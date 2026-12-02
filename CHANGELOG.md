@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+- **Change: a reboot question stays open until the window it names.** It expired 15 minutes after it was posted, so a team that missed that quarter of an hour got the same question again every day. The button now works until the Sunday 04:00 it names; if later patch reports name other packages, the same message is updated. Without an approval the question expires when the window starts and the next report asks for the following one. A slow update of the message can no longer bring the button back after an approval, and a message Slack delivered although posting failed approves nothing. Runbook and fix pull request approvals keep their 15 minutes. No settings or schema changes; a question that is open during the upgrade keeps its old validity.
+
 ## 0.7.0 - 2026-12-01
 
 Schema changes: migrations `018_incident_alert.sql`, `019_silence.sql`, `020_oncall.sql` and `021_escalation.sql` (new tables and columns; the way back is in `app/migrations/down/`, run by hand). New optional settings `PAGE_REPEAT_MINUTES`, `ALERT_SUPPRESSIONS`, `ESCALATION`, `CALL_WEBHOOK_URL`, `CALL_WEBHOOK_TOKEN`, `DEPLOY_WINDOWS`, `WEB_WRITE_TOKEN`, `RULES_DIR`, `INPUT_SENTRY_SECRET`, `INPUT_GLITCHTIP_TOKEN`, `INPUT_GITHUB_SECRET`, `INPUT_BITBUCKET_SECRET`, `INPUT_CI_BRANCHES` and `COOLIFY_DEPLOY_ALERTS`. New Slack slash command `/pikett`: add it to your Slack app (see `deploy/slack-app-manifest.json`, the text of the command is escaped so that a mention arrives as an ID) to use it. Update the ops service and the runners together (see the `redeploy_previous` entry). Recreate the ops service to pick up the new mount and variables from compose.

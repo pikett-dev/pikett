@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -14,6 +15,8 @@ from tests.security_helpers import report
 HOST = "app-1"
 # Saturday 2026-11-14, 09:00 Vienna: daytime, so a question goes out right away.
 SATURDAY = datetime(2026, 11, 14, 8, 0, tzinfo=UTC)
+SUNDAY_FOUR = datetime(2026, 11, 15, 3, 0, tzinfo=UTC)  # the window that follows it
+MONDAY = datetime(2026, 11, 16, 8, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -29,16 +32,16 @@ def buttons(reboots):
     return buttons
 
 
-async def patches(reboots, clock, host=HOST, needed=True):
-    row = await _stored(reboots, host, needed, clock.now)
+async def patches(reboots, clock, host=HOST, needed=True, packages=None):
+    row = await _stored(reboots, host, needed, clock.now, packages or ["linux-image-6.8.0-49-generic"])
     await reboots.on_patch_report(row)
 
 
-async def _stored(reboots, host, needed, at):
+async def _stored(reboots, host, needed, at, packages):
     from app.security import hostreports
 
     async with reboots._sessions() as session, session.begin():
-        data = {"reboot_required": needed, "reboot_packages": ["linux-image-6.8.0-49-generic"] if needed else []}
+        data = {"reboot_required": needed, "reboot_packages": packages if needed else []}
         return await hostreports.store(session, report(host, "patches", at, **data), at)
 
 
@@ -65,7 +68,7 @@ async def test_reboot_required_asks_in_slack_with_an_approval_button(reboots, ch
     [(text, blocks)] = chat.messages
     assert "app-1* needs a reboot (linux-image-6.8.0-49-generic)" in text
     assert "Reboot Sunday Nov 15 04:00?" in text
-    assert "valid until 09:15" in text
+    assert "You can approve until then." in text
     assert blocks[1]["elements"][0]["action_id"] == "reboot_approve"
 
 
@@ -84,26 +87,133 @@ async def test_the_approval_records_person_and_time_and_works_once(reboots, butt
     assert len(chat.messages[0][1]) == 1  # the button is gone
 
 
-async def test_the_button_is_valid_for_15_minutes_only(reboots, buttons, sessions, chat, clock):
+async def test_the_button_works_until_the_window_it_names(reboots, buttons, sessions, chat, clock):
     await patches(reboots, clock)
     value = button_value(chat)
-    clock.advance(timedelta(minutes=16))
+    clock.now = SUNDAY_FOUR - timedelta(seconds=1)
+    await reboots.periodic(clock.now)
+
+    assert await buttons.handle_reboot("U_ALICE", value) is None
+    [request] = await requests(sessions)
+    assert (request.status, request.scheduled_for) == ("approved", SUNDAY_FOUR)
+
+
+@pytest.mark.parametrize("late", [timedelta(0), timedelta(hours=1)])
+async def test_a_question_nobody_approved_expires_when_its_window_starts(reboots, buttons, sessions, chat, clock, late):
+    await patches(reboots, clock)
+    value = button_value(chat)
+    clock.now = SUNDAY_FOUR + late
 
     assert "has expired" in await buttons.handle_reboot("U_ALICE", value)
     assert (await requests(sessions))[0].status == "asked"
+    assert await reboots.approved_reboot(HOST, clock.now) is None
 
     await reboots.periodic(clock.now)
     assert (await requests(sessions))[0].status == "expired"
-    assert "expired" in chat.messages[0][0]
+    assert "expired" in chat.messages[0][0] and len(chat.messages[0][1]) == 1
+    assert await reboots.approved_reboot(HOST, clock.now) is None
 
 
-async def test_an_expired_question_is_asked_again_with_the_next_patch_report(reboots, sessions, chat, clock):
+async def test_the_report_after_the_window_asks_for_the_following_one(reboots, sessions, chat, clock):
     await patches(reboots, clock)
-    clock.advance(timedelta(days=1))
+    clock.now = MONDAY
     await patches(reboots, clock)
 
     assert [r.status for r in await requests(sessions)] == ["expired", "asked"]
-    assert len(chat.messages) == 2
+    assert "Reboot Sunday Nov 22 04:00?" in chat.messages[1][0]
+
+
+async def test_reports_while_the_question_is_open_post_nothing_new(reboots, sessions, chat, clock):
+    await patches(reboots, clock)
+    sent = list(chat.messages)
+    clock.advance(timedelta(hours=18))
+    await patches(reboots, clock)
+
+    assert [r.status for r in await requests(sessions)] == ["asked"]
+    assert chat.messages == sent
+
+
+async def test_other_packages_update_the_open_question(reboots, buttons, sessions, chat, clock):
+    await patches(reboots, clock)
+    value = button_value(chat)
+    clock.advance(timedelta(hours=18))
+    await patches(reboots, clock, packages=["libc6"])
+
+    [(text, _)] = chat.messages
+    assert "needs a reboot (libc6)" in text and button_value(chat) == value
+    assert await buttons.handle_reboot("U_ALICE", value) is None
+
+
+async def test_a_failed_update_of_the_message_leaves_the_question_usable(reboots, buttons, sessions, chat, clock):
+    await patches(reboots, clock)
+    value = button_value(chat)
+    chat.fail_update = True
+    await patches(reboots, clock, packages=["libc6"])
+
+    [request] = await requests(sessions)
+    assert (request.status, request.reason) == ("asked", "linux-image-6.8.0-49-generic")
+    chat.fail_update = False
+    await patches(reboots, clock, packages=["libc6"])  # the next report tries again
+    assert "needs a reboot (libc6)" in chat.messages[0][0]
+    assert await buttons.handle_reboot("U_ALICE", value) is None
+
+
+async def test_a_slow_edit_cannot_put_the_button_back_after_the_approval(reboots, buttons, chat, clock, monkeypatch):
+    await patches(reboots, clock)
+    value = button_value(chat)
+    send = chat.update_message
+    editing, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_first_edit(*args):
+        if not editing.is_set():
+            editing.set()
+            await release.wait()
+        await send(*args)
+
+    monkeypatch.setattr(chat, "update_message", slow_first_edit)
+    report_task = asyncio.create_task(patches(reboots, clock, packages=["libc6"]))
+    await editing.wait()
+    press = asyncio.create_task(buttons.handle_reboot("U_ALICE", value))
+    await asyncio.sleep(0.2)
+    release.set()
+    await report_task
+
+    assert await press is None
+    [(text, blocks)] = chat.messages
+    assert "Approved by <@U_ALICE>" in text and len(blocks) == 1
+
+
+@pytest.mark.parametrize("retried", [False, True])
+async def test_a_message_slack_took_although_the_call_failed_approves_nothing(
+    reboots, buttons, sessions, chat, clock, monkeypatch, retried
+):
+    send = chat.post_ops_message
+
+    async def delivered_but_timed_out(*args):
+        await send(*args)
+        raise TimeoutError
+
+    monkeypatch.setattr(chat, "post_ops_message", delivered_but_timed_out)
+    await patches(reboots, clock)
+    orphan = button_value(chat)
+    monkeypatch.undo()
+    if retried:
+        clock.now = MONDAY  # the retry names the following Sunday
+        await reboots.periodic(clock.now)
+
+    assert await buttons.handle_reboot("U_ALICE", orphan) == "Unknown approval."
+    assert (await requests(sessions))[0].status == "asked"
+
+
+async def test_a_question_posted_by_an_older_release_keeps_its_validity(reboots, buttons, sessions, chat, clock):
+    await patches(reboots, clock)
+    value = button_value(chat)
+    async with sessions() as session, session.begin():
+        row = await session.scalar(select(RebootRequest))
+        row.expires_at = clock.now + timedelta(minutes=15)
+    clock.advance(timedelta(minutes=16))
+
+    assert "has expired" in await buttons.handle_reboot("U_ALICE", value)
 
 
 async def test_strangers_and_forged_values_change_nothing(reboots, buttons, sessions, chat, clock):
@@ -155,7 +265,9 @@ async def test_a_question_slack_did_not_take_is_posted_by_the_next_periodic_step
     await reboots.periodic(clock.now)
 
     [(text, _)] = chat.messages
-    assert "valid until 09:45" in text  # the 15 minutes start when people can see the question
+    assert "Reboot Sunday Nov 15 04:00?" in text
+    [request] = await requests(sessions)
+    assert request.expires_at == request.scheduled_for == SUNDAY_FOUR
 
 
 async def test_the_patch_check_hands_its_reports_to_the_questions(sessions, service, chat, clock):
@@ -185,7 +297,7 @@ async def test_a_report_at_night_waits_for_the_morning_before_it_asks(reboots, s
     clock.now = datetime(2026, 11, 14, 7, 0, tzinfo=UTC)  # 08:00
     await reboots.periodic(clock.now)
     [(text, _)] = chat.messages
-    assert "Reboot Sunday Nov 15 04:00? Approval valid until 08:15" in text
+    assert "Reboot Sunday Nov 15 04:00? You can approve until then." in text
 
 
 async def test_an_approval_is_good_for_its_own_window_only(reboots, buttons, sessions, chat, clock):

@@ -39,6 +39,7 @@ class FakeChat:
     ops: list[str] = field(default_factory=list)
     messages: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)  # (text, blocks), latest state
     fail_next_post: bool = False
+    fail_update: bool = False
     fail_reply: bool = False
 
     async def post_incident(self, view: IncidentView) -> tuple[str, str]:
@@ -74,6 +75,8 @@ class FakeChat:
         return "C_OPS", f"m-{len(self.messages)}"
 
     async def update_message(self, channel: str, ts: str, text: str, blocks: list[dict[str, Any]]) -> None:
+        if self.fail_update:
+            raise RuntimeError("slack is down")
         self.messages[int(ts.removeprefix("m-")) - 1] = (text, blocks)
 
 

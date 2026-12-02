@@ -84,7 +84,7 @@ What the on-call person sees: the incident thread (the analysis quotes its evide
 - After every action the health URLs are checked; red means a P1 with the rollback hint.
 
 **Security and patches**
-- Patch window at 03:00 with security updates only (unattended-upgrades) and needrestart; failed patch or red health check afterwards is a P1. A pending kernel reboot becomes a question in Slack (asked between 08:00 and 21:00, reboot on Sunday at 04:00 after the approval); servers in `SELF_REBOOTING_HOSTS`, normally the ops server, reboot themselves on Sunday at 05:00 instead.
+- Patch window at 03:00 with security updates only (unattended-upgrades) and needrestart; failed patch or red health check afterwards is a P1. A pending kernel reboot becomes a question in Slack (asked between 08:00 and 21:00, open for approval until the Sunday 04:00 it names, reboot then); servers in `SELF_REBOOTING_HOSTS`, normally the ops server, reboot themselves on Sunday at 05:00 instead.
 - Trivy scans of the running images against a central trivy-server, OSV scans of your repositories.
 - CISA KEV and EPSS: a finding that is actively exploited is a P1 immediately.
 - Image updates by registry digest (like Diun), Coolify version check.
@@ -293,7 +293,7 @@ Coolify is used in four places: the deploy history for the analyst, the backup c
 - **The agent cannot act.** It has read-only tools. Text from commits, diffs and logs is treated as data, never as instructions.
 - **Signed jobs.** The ops service holds an Ed25519 private key, runners only the public key. A compromised app server can verify jobs but not create them. Jobs expire after at most an hour, carry a digest of the catalog, are bound to one host and run at most once.
 - **Least privilege on the app server.** The runner runs as its own user without capabilities in a read-only sandbox. Root actions are fixed systemd units it may start through one polkit rule. No `sudo`, no shell, no command from a job.
-- **Approvals.** Only Slack users on the allowlist can approve, each approval is valid for 15 minutes and is written to an audit log.
+- **Approvals.** Only Slack users on the allowlist can approve. A runbook or fix pull request button works once and for 15 minutes and is written to an audit log; a reboot question works once, until the window it names, and records who approved it.
 - **PII masking** before every model call, with its own tests.
 
 Found a vulnerability? See [SECURITY.md](SECURITY.md). Please do not open a public issue.
