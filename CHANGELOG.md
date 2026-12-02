@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-02
+
+No settings or schema changes. Deploy the release; nothing else is required, the runners and collectors stay as they are.
+
 - **Change: a reboot question stays open until the window it names.** It expired 15 minutes after it was posted, so a team that missed that quarter of an hour got the same question again every day. The button now works until the Sunday 04:00 it names; if later patch reports name other packages, the same message is updated. Without an approval the question expires when the window starts and the next report asks for the following one. A slow update of the message can no longer bring the button back after an approval, and a message Slack delivered although posting failed approves nothing. Runbook and fix pull request approvals keep their 15 minutes. No settings or schema changes; a question that is open during the upgrade keeps its old validity.
 
 ## 0.7.0 - 2026-12-01
