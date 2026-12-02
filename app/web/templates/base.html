@@ -150,6 +150,8 @@
     p.links { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .9rem; }
     dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 20px 0; }
     dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
+    .card > dl.facts:first-child { margin-top: 0; }
+    @media (max-width: 560px) { .actions.confirm-actions .btn { flex-basis: 100%; } }
     @media (max-width: 560px) { .event { grid-template-columns: 42px 20px minmax(0, 1fr); } .chips .lab { width: 100%; } }
   </style>
 </head>

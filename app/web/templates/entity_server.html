@@ -12,10 +12,23 @@
       {% if p.restart_pending %}<div>{{ t('web.server.restart_pending', services=p.restart_pending | join(', ')) }}</div>{% endif %}{% endif %}
     {% if p %}<div class="muted small">{{ t('web.server.reported', at=p.at | local) }}</div>{% endif %}</dd>
   <dt>{{ t('web.server.reboot') }}</dt>
-  <dd>{% if not p or p.error %}<span class="muted">{{ t('web.server.no_report') }}</span>
-    {% elif p.reboot_required %}<strong class="s-warn">{{ t('web.server.reboot_needed') }}</strong>{% if p.reboot_packages %} <span class="muted">{{ p.reboot_packages[:6] | join(', ') }}</span>{% endif %}
+  {% set asked = reboot and reboot.kind != 'obsolete' %}
+  {% set decided = asked and reboot.kind in ('approved', 'done') %}
+  {% set pending = asked and reboot.kind in ('open', 'waiting', 'no_runner') %}
+  {# a report written before the reboot still asks for it #}
+  {% set rebooted_since = asked and reboot.kind == 'done' and p and reboot.done_at and p.at < reboot.done_at %}
+  {% set required = p and not p.error and p.reboot_required and not rebooted_since %}
+  <dd>{% if decided and reboot.kind == 'approved' %}<strong>{{ t('web.server.reboot_approved') }}</strong>
+    {% elif required or pending %}<strong class="s-warn">{{ t('web.server.reboot_needed') }}</strong>
+    {% elif not p or p.error %}<span class="muted">{{ t('web.server.no_report') }}</span>
     {% else %}{{ t('web.server.reboot_none') }}{% endif %}
-    {% if facts.reboot_planned %}<div>{{ t('web.server.reboot_planned', at=facts.reboot_planned | local) }}</div>{% endif %}</dd>
+    {% if (pending or (decided and reboot.kind == 'approved')) and reboot.packages %} <span class="muted">{{ reboot.packages }}</span>
+    {% elif required and p.reboot_packages %} <span class="muted">{{ p.reboot_packages[:6] | join(', ') }}</span>{% endif %}
+    {% if self_reboot and (required or pending) and not (decided and reboot.kind == 'approved') %}<div>{{ self_reboot }}</div>
+    {% elif asked and (pending or decided or not p or p.error or required) %}<div>{{ reboot.text }}</div>
+      {% if reboot.caveat %}<div class="muted small">{{ reboot.caveat }}</div>{% endif %}
+      {% if reboot.kind == 'open' %}{% if reboot_access.can_act %}<p class="actions"><a class="btn primary" href="{{ reboot.confirm_path() }}">{{ t('web.reboot.button') }}<span class="sr"> {{ t('web.reboot.for_host', host=reboot.host) }}</span></a></p>
+      {% else %}<div class="muted small">{{ t(reboot_access.reason) }}</div>{% endif %}{% endif %}{% endif %}</dd>
   <dt>{{ t('web.server.images') }}</dt>
   <dd>{% if not i %}<span class="muted">{{ t('web.server.no_check') }}</span>
     {% elif i.error %}<span class="muted">{{ i.error }}</span>

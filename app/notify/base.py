@@ -6,6 +6,8 @@ from typing import Any, Protocol
 
 from app.config import Person
 
+LOG_CHANNEL = "log"  # what the stand-in without Slack tokens returns: such a message has no button
+
 
 @dataclass(frozen=True)
 class IncidentView:

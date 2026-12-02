@@ -1,4 +1,4 @@
-"""Reboot jobs from approvals: the Slack reboot approval becomes a job for the runner."""
+"""Reboot jobs from approvals: the approval of a reboot question becomes a job for the runner."""
 
 import logging
 from collections.abc import Callable
@@ -13,7 +13,7 @@ SYSTEM = "system"
 
 
 class RebootJobs:
-    """An approved reboot (the Slack reboot button) becomes a job when its time has come; once per approval."""
+    """An approved reboot (Slack or web pages) becomes a job when its time has come; once per approval."""
 
     def __init__(self, reboots: RebootQuestions, jobs: ActionService, clock: Callable[[], datetime]) -> None:
         self._reboots, self._jobs, self._clock = reboots, jobs, clock

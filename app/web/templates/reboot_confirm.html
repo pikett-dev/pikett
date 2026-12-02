@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ t('web.actions.confirm_title') }} · {{ BRAND }}{% endblock %}
+{% block content %}
+<div class="detail">
+<p class="crumbs"><a href="{{ reboot.server_path }}">{{ reboot.host }}</a></p>
+<h1>{{ t('web.reboot.heading', host=reboot.host, when=reboot.when) if reboot.kind == 'open' else t('web.server.reboot') ~ ': ' ~ reboot.host }}</h1>
+{% if error %}<p class="P1" role="alert">{{ error }}</p>{% endif %}
+<div class="card">
+  <dl class="facts">
+    <dt>{{ t('web.entity.kind.server') }}</dt><dd>{{ reboot.host }}</dd>
+    {% if reboot.window %}<dt>{{ t('web.reboot.window') }}</dt><dd><time datetime="{{ reboot.window.isoformat() }}">{{ reboot.window | local }}</time>{% if remaining %} <span class="muted">{{ remaining }}</span>{% endif %}</dd>{% endif %}
+    {% if reboot.packages %}<dt>{{ t('web.reboot.packages') }}</dt><dd>{{ reboot.packages }}</dd>{% endif %}
+  </dl>
+  {% if reboot.kind == 'open' %}
+  <p>{{ t('web.reboot.consequence') }}</p>
+  {% if reboot.caveat %}<p class="muted">{{ reboot.caveat }}</p>{% endif %}
+  <p class="muted small">{{ t('web.actions.signed_in', login=login) }}</p>
+  <form method="post" action="{{ target }}" class="actions confirm-actions">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button type="submit" class="btn primary">{{ t('web.reboot.submit', when=reboot.when) }}</button>
+    <a class="btn" href="{{ back }}">{{ t('web.actions.cancel') }}</a>
+  </form>
+  {% else %}
+  <p role="status">{{ reboot.text }}</p>
+  <p><a class="btn" href="{{ back }}">{{ t('web.reboot.back') }}</a></p>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

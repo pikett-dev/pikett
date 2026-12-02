@@ -102,7 +102,7 @@ class ActionService:
             raise ActionError(f"{runbook} cannot run on {host}")
         if "application" in params and str(params["application"]) not in self.applications.get(host, {}):
             raise ActionError("this application is not on the list of applications for that server")
-        if not book.proposable and requested_by != SYSTEM:  # the reboot exists only from its Slack approval
+        if not book.proposable and requested_by != SYSTEM:  # the reboot exists only from its approval
             raise ActionError(f"{runbook} is created by the ops service itself, not proposed")
         now = self._clock()
         job = ActionJob(

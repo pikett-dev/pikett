@@ -17,7 +17,7 @@ from app.agent.service import AnalysisService
 from app.config import Person
 from app.i18n import Locale
 from app.incidents.service import IncidentService
-from app.notify.base import IncidentView
+from app.notify.base import LOG_CHANNEL, IncidentView
 from app.notify.blocks import (
     ANALYZE_ACTION,
     ANALYZE_DEEP_ACTION,
@@ -302,7 +302,7 @@ class LogNotifier:
 
     async def post_incident(self, view: IncidentView) -> tuple[str, str]:
         log.info("[chat] new incident #%s %s %s: %s", view.id, view.severity, view.title, view.summary)
-        return "log", str(view.id)
+        return LOG_CHANNEL, str(view.id)
 
     async def update_incident(self, view: IncidentView, channel: str, ts: str) -> None:
         log.info("[chat] incident #%s now %s", view.id, view.status)
@@ -319,7 +319,7 @@ class LogNotifier:
 
     async def post_ops_message(self, text: str, blocks: list[dict[str, Any]]) -> tuple[str, str]:
         log.info("[chat] ops message: %s", text)
-        return "log", "0"
+        return LOG_CHANNEL, "0"
 
     async def update_message(self, channel: str, ts: str, text: str, blocks: list[dict[str, Any]]) -> None:
         log.info("[chat] message %s now: %s", ts, text)

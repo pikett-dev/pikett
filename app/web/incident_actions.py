@@ -18,7 +18,7 @@ from app.actions.approvals import describe_params
 from app.models import ActionJob, FixPr, Incident, IncidentAnalysis
 from app.notify.blocks import FEEDBACK_ACTIONS
 from app.notify.slack import ButtonActions
-from app.web.identity import WebUser, access, csrf_ok, csrf_token, read_form, require_own_origin
+from app.web.identity import WebUser, csrf_ok, csrf_token, read_form, require_access, require_own_origin
 from app.web.templating import render
 from runner.catalog import Catalog
 
@@ -54,16 +54,20 @@ def _not_found(request: Request) -> HTTPException:
     return HTTPException(status_code=404, detail=request.app.state.locale.t("web.error.incident_not_found"))
 
 
-def _require_access(request: Request) -> tuple[WebUser, str]:
-    """The visitor who may press, with their Slack id; else 403."""
-    granted = access(request)
-    if not granted.can_act or granted.user is None or granted.user.slack_id is None:
-        raise HTTPException(status_code=403, detail=request.app.state.locale.t(granted.reason))
-    return granted.user, granted.user.slack_id
+async def checked_press(request: Request, user: WebUser, scope: str) -> ButtonActions:
+    """The checks of every POST of a confirmation page; returns what a press calls."""
+    require_own_origin(request)
+    fields = await read_form(request, 2 * 1024)
+    if not csrf_ok(request, user, scope, fields.get("token", "")):
+        raise HTTPException(status_code=403, detail=request.app.state.locale.t("web.actions.bad_token"))
+    buttons: ButtonActions | None = getattr(request.app.state, "button_actions", None)
+    if buttons is None:
+        raise HTTPException(status_code=404)
+    return buttons
 
 
 async def _handle(request: Request, incident_id: int, press: Press) -> HTMLResponse | RedirectResponse:
-    user, slack_id = _require_access(request)
+    user, slack_id = require_access(request)
     sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
     async with sessions() as session:
         incident = await session.get(Incident, incident_id)
@@ -72,13 +76,7 @@ async def _handle(request: Request, incident_id: int, press: Press) -> HTMLRespo
     scope = f"{incident_id}/{press.path}"  # a token is good for this one thing only
     error = ""
     if request.method == "POST":
-        require_own_origin(request)
-        fields = await read_form(request, 2 * 1024)
-        if not csrf_ok(request, user, scope, fields.get("token", "")):
-            raise HTTPException(status_code=403, detail=request.app.state.locale.t("web.actions.bad_token"))
-        buttons: ButtonActions | None = getattr(request.app.state, "button_actions", None)
-        if buttons is None:
-            raise HTTPException(status_code=404)
+        buttons = await checked_press(request, user, scope)
         error = await press.run(buttons, slack_id) or ""
         if not error:
             return RedirectResponse(f"/incidents/{incident_id}?done={press.name}", status_code=303)
@@ -107,7 +105,7 @@ async def do_action(incident_id: Id, name: str, request: Request) -> HTMLRespons
 
 @router.api_route("/incidents/{incident_id}/approve/{job_id}", methods=["GET", "POST"], response_model=None)
 async def approve_runbook(incident_id: Id, job_id: str, request: Request) -> HTMLResponse | RedirectResponse:
-    _require_access(request)
+    require_access(request)
     sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
     async with sessions() as session:
         job = await session.scalar(
@@ -135,7 +133,7 @@ async def approve_runbook(incident_id: Id, job_id: str, request: Request) -> HTM
 @router.api_route("/incidents/{incident_id}/fixpr/{fix_id}", methods=["GET", "POST"], response_model=None)
 async def approve_fix(incident_id: Id, fix_id: Id, request: Request) -> HTMLResponse | RedirectResponse:
     """The token of the Slack button stays on the server: the URL names the fix by its number."""
-    _require_access(request)
+    require_access(request)
     sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
     async with sessions() as session:
         fix = await session.scalar(select(FixPr).where(FixPr.id == fix_id, FixPr.incident_id == incident_id))
@@ -156,7 +154,7 @@ async def approve_fix(incident_id: Id, fix_id: Id, request: Request) -> HTMLResp
 async def rate_analysis(
     incident_id: Id, analysis_id: Id, verdict: str, request: Request
 ) -> HTMLResponse | RedirectResponse:
-    _require_access(request)
+    require_access(request)
     if verdict not in RATINGS:
         raise HTTPException(status_code=404)
     sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions

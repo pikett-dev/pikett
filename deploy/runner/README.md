@@ -28,7 +28,7 @@ The runner executes, on one server, the runbook actions that the ops service has
 
 The Coolify token needs only the `read` and `deploy` permissions (restart and rollback are deploy operations), limited to the applications the runner may touch. `COOLIFY_APPS` in the env file is a second barrier next to the pattern in the catalog. Coolify tokens are created only in the Coolify UI (Keys & Tokens > API Tokens). Without one, the two Coolify runbooks answer "Coolify is not set up"; the other three still work.
 
-The reboot job is created by the ops service only from a Slack approval, from the approved time on, at most once per approval. After every action the ops service checks the health URLs (`RUNNER_HEALTH_URLS`).
+The reboot job is created by the ops service only from the approval of a reboot question (Slack or web pages), from the approved time on, at most once per approval. After every action the ops service checks the health URLs (`RUNNER_HEALTH_URLS`).
 
 ## Install (per server)
 

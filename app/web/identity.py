@@ -76,6 +76,14 @@ def access(request: Request) -> Access:
     return Access(user, True)
 
 
+def require_access(request: Request) -> tuple[WebUser, str]:
+    """The visitor who may press, with their Slack id; else 403."""
+    granted = access(request)
+    if not granted.can_act or granted.user is None or granted.user.slack_id is None:
+        raise HTTPException(status_code=403, detail=request.app.state.locale.t(granted.reason))
+    return granted.user, granted.user.slack_id
+
+
 def _signature(request: Request, user: WebUser, scope: str, made: int) -> str:
     message = f"{user.login}|{scope}|{made}".encode()
     return hmac.new(request.app.state.csrf_key, message, hashlib.sha256).hexdigest()

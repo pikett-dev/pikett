@@ -4,6 +4,7 @@
 {% block content %}
 <div class="detail">
 <p class="crumbs"><a href="/incidents">{{ t('web.incident.all') }}</a></p>
+{% if notice %}<p class="notice" role="status">{{ m.icon('ok', 16) }} {{ notice }}</p>{% endif %}
 <section class="summary card tone-{{ worst }}" aria-labelledby="entity-title">
   <div class="sum-head"><span class="badge s-{{ worst }}">{{ m.icon(worst, 18) }}<span>{{ t('web.entity.state.' ~ worst) }}</span></span>
     <span class="sev">{{ t('web.entity.kind.' ~ entity.kind) }}</span></div>
