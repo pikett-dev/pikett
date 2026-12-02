@@ -5,10 +5,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import select
 
 from app.actions.reboots import RebootJobs
-from app.actions.service import VERIFY_GRACE, ActionService
+from app.actions.service import VERIFY_GRACE, ActionError, ActionService
 from app.actions.verify import SETTLE, ActionVerifier, HttpHealth
 from app.models import ActionJob, RebootRequest
-from app.security.reboot import RebootQuestions, RebootRules
+from app.security.reboot import GRACE, RebootQuestions, RebootRules
 from app.security.signals import Signals
 from runner.catalog import load_catalog
 from tests.fakes import EN, START
@@ -307,3 +307,60 @@ async def test_a_reboot_request_with_a_job_does_not_try_again_every_tick(
     monkeypatch.setattr(jobs, "propose", lambda *a, **k: calls.append(1) or original(*a, **k))
     await steps.tick()
     assert calls == []
+
+
+# --- a reboot job lives no longer than its approval -----------------------------------------------------------------
+
+
+async def job_just_before_the_end(sessions, jobs, reboots, clock) -> int:
+    request_id = await approve_reboot(sessions, START)
+    clock.advance(GRACE - timedelta(minutes=1))
+    await RebootJobs(reboots, jobs, clock).tick()
+    return request_id
+
+
+async def audit_details(jobs, job_id: int) -> list[str]:
+    return [entry.detail for entry in await jobs.audit_log(job_id) if entry.event == "expired"]
+
+
+async def test_a_reboot_job_runs_out_with_the_window(sessions, jobs, reboots, clock) -> None:
+    await job_just_before_the_end(sessions, jobs, reboots, clock)
+    [job] = await all_jobs(sessions)
+    assert job.expires_at == START + GRACE
+
+    clock.advance(timedelta(minutes=10))
+
+    assert await jobs.claim(HOST) is None
+
+
+async def test_a_reboot_job_delivered_in_time_cannot_start_after_the_window(sessions, jobs, reboots, clock) -> None:
+    await job_just_before_the_end(sessions, jobs, reboots, clock)
+    action_id = (await jobs.claim(HOST))["job"]["action_id"]
+    clock.advance(timedelta(minutes=2))
+
+    with pytest.raises(ActionError):
+        await jobs.started(HOST, action_id)
+
+    assert (await all_jobs(sessions))[0].status == "expired"
+
+
+@pytest.mark.parametrize("status", ["obsolete", "expired"])
+@pytest.mark.parametrize("delivered", [False, True])
+async def test_a_reboot_job_of_a_request_that_is_no_longer_approved_never_starts(
+    sessions, jobs, reboots, clock, status, delivered
+) -> None:
+    request_id = await approve_reboot(sessions, START)
+    await RebootJobs(reboots, jobs, clock).tick()
+    action_id = (await jobs.claim(HOST))["job"]["action_id"] if delivered else ""
+    async with sessions() as session, session.begin():
+        (await session.get(RebootRequest, request_id)).status = status
+
+    if delivered:
+        with pytest.raises(ActionError):
+            await jobs.started(HOST, action_id)
+    else:
+        assert await jobs.claim(HOST) is None
+
+    [job] = await all_jobs(sessions)
+    assert job.status == "expired"
+    assert f"the reboot request is {status}" in await audit_details(jobs, job.id)
