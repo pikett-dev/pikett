@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-02
+
+No new settings and no schema changes. Deploy the release; the runners and collectors stay as they are. The web approval of a reboot appears only where the web buttons are on (`WEB_ACTIONS`, see `docs/operating.md`, "Buttons on the incident page").
+
 - **A pending reboot can be approved on the web.** The overview lists every open reboot question under what needs you, and the server page shows the state of the request, who approved it and the button. It takes two steps (a confirmation page, then the press), follows the rules of the buttons of the incident page (`WEB_ACTIONS`, identity from Tailscale Serve, `SLACK_ALLOWED_USERS`) and updates the Slack message like a press there. An approval cannot be withdrawn. No settings or schema changes; without web actions the pages offer no button.
 
 ## 0.7.1 - 2026-12-02
