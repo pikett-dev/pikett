@@ -16,8 +16,10 @@ Risk tier: Medium | High
 What, why, for whom. One to three sentences.
 
 ## Scenarios
-WHEN <situation> THEN <result>
-At least one failure case per requirement.
+- WHEN <situation>
+  - THEN <result>
+
+One list item per scenario with THEN indented below it, so that the preview breaks the lines. At least one failure case per requirement.
 
 ## Numbers
 Response times, data volumes, limits, privacy.
