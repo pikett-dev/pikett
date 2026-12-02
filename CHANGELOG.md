@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+- The development workflow ends with a completion report: `specs/<issue>/REPORT.md` for Medium and High changes, a verdict in the pull request text. Nothing changes for an installation.
+
 ## 0.8.0 - 2026-12-02
 
 No new settings and no schema changes. Deploy the release; the runners and collectors stay as they are. The web approval of a reboot appears only where the web buttons are on (`WEB_ACTIONS`, see `docs/operating.md`, "Buttons on the incident page").

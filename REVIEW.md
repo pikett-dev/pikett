@@ -6,7 +6,7 @@ For people and agents who review a change.
 
 - **Bugs:** logic, edge cases, concurrency, regressions.
 - **Security:** injection, missing authorization, secrets, personal data in logs or in text sent to a model.
-- **Conformance:** matches `specs/<issue>/SPEC.md` and `PLAN.md` when they exist, and the rules in `CLAUDE.md`.
+- **Conformance:** matches `specs/<issue>/SPEC.md` and `PLAN.md` when they exist, and the rules in `CLAUDE.md`. When reviewing a pull request with a `REPORT.md`, a deviation from the approved plan that it does not list is a finding.
 - **Tests:** read changed tests first. A test that was weakened to pass is a finding.
 
 ## What counts as important

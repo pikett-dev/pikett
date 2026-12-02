@@ -3,17 +3,24 @@
 <!-- What does this change for someone who runs Pikett? New settings, migrations, alerts, UI?
      Link the issue. Risk tier: Low, Medium or High (see "Risk tiers" in CLAUDE.md); if unsure, pick the higher one. -->
 
+## Deviations from spec or plan
+
+<!-- Compared with the approved plan, or with the issue or diagnosis when there is no plan.
+     "none" if there are none. -->
+
+## Verdict and report
+
+<!-- Maintainers and their agents (see "Completion report" in CLAUDE.md); contributors leave this empty.
+     SAFE TO MERGE, NEEDS WORK or HIGH RISK. Medium and High: link specs/<issue>/REPORT.md.
+     Low and clear bugs: add the run time (estimated and measured) here. -->
+
 ## Test evidence
 
-<!-- Command, output, number of tests. -->
+<!-- Command, output, number of tests. With a REPORT.md, one line and the link are enough, also under review findings. -->
 
 ## Decisions
 
 <!-- What you chose, what you rejected, and why. -->
-
-## Deviations from spec or plan
-
-<!-- "none" if there are none or there is no spec. -->
 
 ## Review findings
 
