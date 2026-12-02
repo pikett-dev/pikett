@@ -2,10 +2,10 @@
 
 When the patch report says `reboot_required`, the ops channel gets "Sonntag 04:00 neu starten?" with an approval
 button, posted between 08:00 and 21:00 (the report arrives at 03:40). Only allowed users may press it (checked in
-ButtonActions), the button works once and for 15 minutes after the question was posted. An expired question is asked
-again with the next patch report; an approval is good until two hours after its Sunday 04:00. Approving only records who
-and when, and the planned time; the reboot is a runbook of the ops-runner. Without an approval nothing
-happens.
+ButtonActions), the button works once, from the moment the question is posted until the window it names. A question
+nobody approved expires when that window starts and is asked again with the next patch report; an approval is good
+until two hours after its Sunday 04:00. Approving only records who and when; the planned time is fixed when the question
+is posted, and the reboot is a runbook of the ops-runner. Without an approval nothing happens.
 """
 
 import hmac
@@ -26,7 +26,6 @@ from app.security.base import CheckBase
 log = logging.getLogger(__name__)
 
 ACTION_ID = "reboot_approve"
-VALID_FOR = timedelta(minutes=15)
 REBOOT_WEEKDAY = 6  # Sunday
 REBOOT_AT = time(4, 0)
 # A server in `self_rebooting_hosts` restarts itself on Sundays when /var/run/reboot-required exists: the cron job
@@ -61,9 +60,9 @@ def question(locale: Locale, request: RebootRequest) -> tuple[str, list[dict[str
     if request.reason:
         head += f" ({request.reason})"
     if request.status == "asked":
-        assert request.expires_at is not None and request.scheduled_for is not None  # noqa: S101 (posted rows)
+        assert request.scheduled_for is not None  # noqa: S101 (posted rows)
         when = _when(locale, request.scheduled_for)
-        text = locale.t("security.reboot.asked", head=head, when=when, until=locale.clock(request.expires_at))
+        text = locale.t("security.reboot.asked", head=head, when=when)
         button = {
             "type": "button",
             "text": {"type": "plain_text", "text": locale.t("security.reboot.button", when=when)},
@@ -127,42 +126,56 @@ class RebootQuestions(CheckBase):
         now = self._clock()
         needed = bool(report.data.get("reboot_required"))
         reason = ", ".join(str(p) for p in report.data.get("reboot_packages") or [])[:200]
-        retired: list[RebootRequest] = []  # their Slack messages are updated after the commit
+        stale: int | None = None  # its Slack message is updated after the commit
+        packages: str | None = None
         async with self._sessions() as session, session.begin():
             current = await session.scalar(
-                select(RebootRequest).where(RebootRequest.host == report.host, RebootRequest.status.in_(OPEN))
+                select(RebootRequest)
+                .where(RebootRequest.host == report.host, RebootRequest.status.in_(OPEN))
+                .with_for_update()  # a button press must not be overwritten by what this report decides
             )
             if current is not None and self._expired(current, now):
                 current.status = "expired"
-                retired.append(current)
+                stale = current.id
                 await session.flush()  # frees the host for the new question (one open row per host)
                 current = None
             if current is not None and not needed:
                 current.status = "obsolete"
-                retired.append(current)
+                stale = current.id
+            elif current is not None and current.status == "asked" and current.reason != reason:
+                stale, packages = current.id, reason  # open for days, so it has to name today's packages
             elif current is None and needed:
                 token = secrets.token_urlsafe(16)
                 session.add(
                     RebootRequest(host=report.host, reason=reason, requested_at=now, status="asked", token=token)
                 )
-        for request in retired:
-            await self._refresh(request)
+        if stale is not None:
+            await self._refresh(stale, reason=packages)
         await self.periodic(now)
 
     @staticmethod
     def _expired(request: RebootRequest, now: datetime) -> bool:
         if request.status == "approved":
             return request.scheduled_for is not None and now > request.scheduled_for + GRACE
-        return request.expires_at is not None and now > request.expires_at
+        return request.expires_at is not None and now >= request.expires_at
 
-    async def _refresh(self, request: RebootRequest) -> None:
-        if request.slack_channel is None or request.slack_ts is None:
-            return
-        text, blocks = question(self._locale, request)
+    async def _refresh(self, request_id: int, *, reason: str | None = None) -> None:
+        """Bring the Slack message up to date, with other packages when `reason` is given. The row stays locked while
+        Slack answers, so a slow edit cannot put an old state back over a newer one. Other packages are only stored
+        when Slack took them: otherwise the next report tries again."""
         try:
-            await self._chat.update_message(request.slack_channel, request.slack_ts, text, blocks)
+            async with self._sessions() as session, session.begin():
+                request = await session.get(RebootRequest, request_id, with_for_update=True)
+                if request is None or (reason is not None and request.status != "asked"):
+                    return
+                if reason is not None:
+                    request.reason = reason
+                if request.slack_channel is None or request.slack_ts is None:
+                    return
+                text, blocks = question(self._locale, request)
+                await self._chat.update_message(request.slack_channel, request.slack_ts, text, blocks)
         except Exception:
-            log.exception("updating the reboot question %s failed", request.id)
+            log.exception("updating the reboot question %s failed", request_id)
 
     async def periodic(self, now: datetime) -> None:
         """Post waiting questions in the daytime (and again after a Slack failure); let old questions and missed
@@ -180,26 +193,26 @@ class RebootQuestions(CheckBase):
                     if row is None or row.status not in OPEN or not self._expired(row, now):
                         continue
                     row.status = "expired"
-                await self._refresh(row)
+                await self._refresh(row.id)
 
     async def _post(self, request_id: int) -> None:
-        # The row stays locked while Slack answers, so a report and the periodic step cannot both post it.
-        async with self._sessions() as session, session.begin():
-            request = await session.get(RebootRequest, request_id, with_for_update=True)
-            if request is None or request.status != "asked" or request.slack_ts is not None:
-                return
-            now = self._clock()
-            request.expires_at = now + VALID_FOR  # valid from the moment people can see it
-            request.scheduled_for = next_window(
-                now, self._locale.tz
-            )  # the time the button names is the time that is approved
-            text, blocks = question(self._locale, request)
-            try:
+        # The row stays locked while Slack answers, so a report and the periodic step cannot both post it. A failure
+        # rolls the attempt back as a whole: the row waits for the next try, without window or validity.
+        host = "?"
+        try:
+            async with self._sessions() as session, session.begin():
+                request = await session.get(RebootRequest, request_id, with_for_update=True)
+                if request is None or request.status != "asked" or request.slack_ts is not None:
+                    return
+                host = request.host
+                # A new token per attempt: a message Slack took although the call failed must not approve anything.
+                request.token = secrets.token_urlsafe(16)
+                # The time the button names is the time that is approved, and the button works until then.
+                request.scheduled_for = request.expires_at = next_window(self._clock(), self._locale.tz)
+                text, blocks = question(self._locale, request)
                 request.slack_channel, request.slack_ts = await self._chat.post_ops_message(text, blocks)
-            except Exception:
-                log.exception("posting the reboot question for %s failed, retrying", request.host)
-                request.expires_at = request.scheduled_for = None
-                return
+        except Exception:
+            log.exception("posting the reboot question %s for %s failed, retrying", request_id, host)
 
     async def approve(self, value: str, user_id: str) -> str | None:
         """The button press of an allowed user. Returns an error text, or None when approved."""
@@ -209,7 +222,8 @@ class RebootQuestions(CheckBase):
         now = self._clock()
         async with self._sessions() as session, session.begin():
             request = await session.get(RebootRequest, int(request_id), with_for_update=True)
-            if request is None or not hmac.compare_digest(request.token, token):
+            # A row without a message has no button anybody should be able to press, and no window to approve.
+            if request is None or request.slack_ts is None or not hmac.compare_digest(request.token, token):
                 return self._locale.t("errors.approval_unknown")
             if request.status == "approved":
                 return self._locale.t("errors.reboot_approved")
@@ -217,7 +231,7 @@ class RebootQuestions(CheckBase):
                 return self._locale.t("errors.reboot_expired")
             request.status = "approved"
             request.approved_by, request.approved_at = user_id, now
-        await self._refresh(request)
+        await self._refresh(request.id)
         return None
 
     async def approved_reboot(self, host: str, now: datetime) -> RebootRequest | None:

@@ -262,7 +262,7 @@
   "security.patch.line.health_red": "; :red_circle: health red: {bad}",
   "security.reboot.sunday": "Sunday {at}",
   "security.reboot.head": ":repeat: *{host}* needs a reboot",
-  "security.reboot.asked": "{head}. Reboot {when}? Approval valid until {until}.",
+  "security.reboot.asked": "{head}. Reboot {when}? You can approve until then.",
   "security.reboot.button": "Approve for {when}",
   "security.reboot.confirm_title": "Approve reboot?",
   "security.reboot.confirm_text": "{host} reboots {when}.",

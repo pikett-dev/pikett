@@ -262,7 +262,7 @@
   "security.patch.line.health_red": "; :red_circle: Health rot: {bad}",
   "security.reboot.sunday": "Sonntag {at}",
   "security.reboot.head": ":repeat: *{host}* braucht einen Neustart",
-  "security.reboot.asked": "{head}. {when} neu starten? Freigabe gilt bis {until}.",
+  "security.reboot.asked": "{head}. {when} neu starten? Du kannst bis dahin freigeben.",
   "security.reboot.button": "Freigeben für {when}",
   "security.reboot.confirm_title": "Neustart freigeben?",
   "security.reboot.confirm_text": "{host} startet {when} neu.",
