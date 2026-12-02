@@ -22,15 +22,15 @@ Status: APPROVED
 - `README.md`, `docs/operating.md`, `CHANGELOG.md`
 
 ## Steps
-- [ ] 1. Migration with way back: three columns, finished rows marked `before-022`. (test: up, down, up; finished rows marked, open rows not; `uv run pytest tests/test_security_reboot.py`)
-- [ ] 2. `RebootRules`; Slack approval, message and web use it; no button and a reason for a server without runner or key. (test: press refused in Slack for such a server; button appears once the runner is configured; web tests unchanged)
-- [ ] 3. Remember and retry updates. (test: failed update after approval, expiry, obsolete and other packages is retried; no call when current; given up after 14 days; `before-022` rows untouched)
-- [ ] 4. Posting delays. (test: tries at 0, +15 min, +1 h, +4 h, +24 h only; at night nothing; older copies approve nothing; posted after an outage)
-- [ ] 5. Retire questions of self-rebooting servers. (test: retired with message and press text; failed update retried; approved request stays)
-- [ ] 6. App Home lists approvable open questions. (test: listed, linked and counted; waiting, expired, approved and no-runner ones are not; over the limit)
-- [ ] 7. Server page shows a failed job; late success marks done. (test: failed, rejected, expired job; running job unchanged; late success after the window)
-- [ ] 8. README, `docs/operating.md`, CHANGELOG.
-- [ ] 9. Gate, `/code-review`, `/simplify`, gate, `/code-review` on the changes, second-vendor review, security reviewer, `/security-review`, `REPORT.md`.
+- [x] 1. Migration with way back: three columns, finished rows marked `before-022`. (test: up, down, up; finished rows marked, open rows not; `uv run pytest tests/test_security_reboot.py`)
+- [x] 2. `RebootRules`; Slack approval, message and web use it; no button and a reason for a server without runner or key. (test: press refused in Slack for such a server; button appears once the runner is configured; web tests unchanged)
+- [x] 3. Remember and retry updates. (test: failed update after approval, expiry, obsolete and other packages is retried; no call when current; given up after 14 days; `before-022` rows untouched)
+- [x] 4. Posting delays. (test: tries at 0, +15 min, +1 h, +4 h, +24 h only; at night nothing; older copies approve nothing; posted after an outage)
+- [x] 5. Retire questions of self-rebooting servers. (test: retired with message and press text; failed update retried; approved request stays)
+- [x] 6. App Home lists approvable open questions. (test: listed, linked and counted; waiting, expired, approved and no-runner ones are not; over the limit)
+- [x] 7. Server page shows a failed job; late success marks done. (test: failed, rejected, expired job; running job unchanged; late success after the window)
+- [x] 8. README, `docs/operating.md`, CHANGELOG.
+- [x] 9. Gate, `/code-review`, `/simplify`, gate, `/code-review` on the changes, second-vendor review, security reviewer, `/security-review`, `REPORT.md`.
 
 One commit per step 1 to 8.
 
