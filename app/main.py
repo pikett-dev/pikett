@@ -48,7 +48,7 @@ from app.oncall import OnCall, utcnow
 from app.oncall_store import OnCallNames, OnCallProvider, OnCallStore
 from app.rules import VmalertRules
 from app.security.signals import Signals
-from app.security.wiring import build_security
+from app.security.wiring import build_security, reboot_rules
 from app.web import entities, incident_actions, legacy, pages, reboots, setup, silences
 from app.web import oncall as oncall_page
 from app.web.curve import CurveSource
@@ -109,6 +109,7 @@ def create_app(
                 settings.catalog_file, required="catalog_file" in settings.model_fields_set
             )
             actions = ButtonActions(settings.slack_allowed_users, locale)
+            rules = reboot_rules(settings, catalog)
             slack: SlackNotifier | None = None
             if chat is None and settings.slack_bot_token and settings.slack_app_token:
                 slack = SlackNotifier(
@@ -120,7 +121,14 @@ def create_app(
                     lambda: oncall.describe(clock()),
                     locale=locale,
                     with_analysis=agent is not None,
-                    home=HomeView(sessions, lambda: oncall.describe(clock()), locale, settings.base_url, clock),
+                    home=HomeView(
+                        sessions,
+                        lambda: oncall.describe(clock()),
+                        locale,
+                        settings.base_url,
+                        clock,
+                        reboot_rules=rules,
+                    ),
                 )
             log_notifier = LogNotifier()
             active_chat: ChatNotifier = chat or slack or log_notifier
@@ -196,8 +204,9 @@ def create_app(
                 )
                 actions.analysis = analysis
             app.state.analysis = analysis
-            security, actions.reboots = build_security(settings, sessions, service, clock, client, active_chat)
+            security, actions.reboots = build_security(settings, sessions, service, clock, client, active_chat, rules)
             app.state.security = security
+            app.state.reboot_rules = rules
             app.state.host_report_tokens = {h: t.get_secret_value() for h, t in settings.host_report_tokens.items()}
             action_jobs = ActionService(
                 sessions,

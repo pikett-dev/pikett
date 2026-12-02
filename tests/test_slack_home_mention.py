@@ -4,8 +4,9 @@ from datetime import timedelta
 import pytest
 
 from app.incidents.schemas import AlertIn
-from app.models import ActionJob, FixPr, Incident, IncidentAnalysis
+from app.models import ActionJob, FixPr, Incident, IncidentAnalysis, RebootRequest
 from app.notify.home import HomeView
+from app.security.reboot import RebootRules, window_text
 from tests.fakes import DE, EN, START
 from tests.test_analysis_service import open_incident
 
@@ -75,7 +76,7 @@ async def test_the_reason_an_analysis_did_not_start_is_the_reply(actions, servic
 
 
 async def test_the_home_tab_lists_open_incidents_with_a_link_and_escapes_the_title(sessions, service) -> None:
-    home = HomeView(sessions, lambda: "On call: Alice", EN, "http://ops.test/")
+    home = HomeView(sessions, lambda: "On call: Alice", EN, "http://ops.test/", reboot_rules=RebootRules())
     empty = await home.build()
     assert empty["type"] == "home" and "Nothing is open." in str(empty)
 
@@ -114,7 +115,9 @@ def job(number: int, **values) -> ActionJob:
 
 
 def home_view(sessions, locale=EN) -> HomeView:
-    return HomeView(sessions, lambda: "On call: Alice", locale, "http://ops.test", lambda: START)
+    return HomeView(
+        sessions, lambda: "On call: Alice", locale, "http://ops.test", lambda: START, reboot_rules=RebootRules()
+    )
 
 
 def texts(view) -> list[str]:
@@ -206,3 +209,52 @@ async def test_a_database_failure_reaches_the_caller_of_the_view() -> None:
 
     with pytest.raises(OSError, match="database down"):
         await home_view(broken).build()
+
+
+def reboot(host: str, **values) -> RebootRequest:
+    fields = {
+        "host": host,
+        "requested_at": START,
+        "status": "asked",
+        "token": "t",
+        "slack_channel": "C_OPS",
+        "slack_ts": "m-1",
+        "expires_at": START + timedelta(days=3),
+        "scheduled_for": START + timedelta(days=3),
+    }
+    return RebootRequest(**{**fields, **values})
+
+
+def reboot_home(sessions, *hosts: str) -> HomeView:
+    rules = RebootRules(runners=frozenset(hosts), self_rebooting=frozenset({"ops-server"}))
+    return HomeView(sessions, lambda: "On call: Alice", EN, "http://ops.test", lambda: START, reboot_rules=rules)
+
+
+async def test_the_home_tab_lists_the_reboot_questions_that_can_be_approved(sessions) -> None:
+    await add(
+        sessions,
+        reboot("app-1"),
+        reboot("app-2", slack_ts=None, expires_at=None, scheduled_for=None),  # not posted yet
+        reboot("app-3", expires_at=START),
+        reboot("app-4", status="approved", approved_by="U_ALICE", approved_at=START),
+        reboot("app-5"),  # no runner
+        reboot("ops-server"),
+        reboot("app-6", slack_channel="log"),
+    )
+
+    view = await reboot_home(sessions, "app-1", "app-2", "app-3", "app-4", "app-6", "ops-server").build()
+
+    assert f"*{EN.t('home.approvals', n=1)}*" in texts(view)
+    [block] = [b for b in view["blocks"] if b["type"] == "section" and "Reboot of" in b["text"]["text"]]
+    when = window_text(EN, START + timedelta(days=3))
+    assert block["text"]["text"] == EN.t("home.approval.reboot", host="app-1", when=when)
+    assert block["accessory"]["url"] == "http://ops.test/servers/app-1"
+
+
+async def test_reboot_questions_over_the_limit_are_counted(sessions) -> None:
+    hosts = [f"app-{n:02d}" for n in range(12)]
+    await add(sessions, *(reboot(host) for host in hosts))
+
+    view = await reboot_home(sessions, *hosts).build()
+
+    assert f"*{EN.t('home.approvals', n=12)}*" in texts(view) and EN.t("home.more", n=2) in texts(view)

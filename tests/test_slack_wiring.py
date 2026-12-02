@@ -10,6 +10,7 @@ from app.incidents.schemas import AlertIn
 from app.notify.home import HomeView
 from app.notify.home_publisher import HomePublisher
 from app.notify.slack import SlackNotifier
+from app.security.reboot import RebootRules
 from tests.fakes import EN
 
 
@@ -257,7 +258,7 @@ def published(monkeypatch) -> list[dict]:
 
 def with_home(notifier) -> None:
     sessions = notifier._actions.service._sessions
-    view = HomeView(sessions, lambda: "On call: Alice", EN, "http://ops.test")
+    view = HomeView(sessions, lambda: "On call: Alice", EN, "http://ops.test", reboot_rules=RebootRules())
     notifier._home = HomePublisher(view, notifier._app.client, settle=0)
 
 

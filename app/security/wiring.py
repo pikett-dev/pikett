@@ -16,10 +16,20 @@ from app.security.intrusion import CrowdSecCheck, SshLoginCheck
 from app.security.lynis import LynisCheck
 from app.security.osv import OsvCheck, OsvCliScanner
 from app.security.patches import PatchCheck
-from app.security.reboot import RebootQuestions
+from app.security.reboot import RebootQuestions, RebootRules
 from app.security.service import SecurityService
 from app.security.signals import Signals
 from app.security.trivy import TrivyCheck
+from runner.catalog import Catalog
+
+
+def reboot_rules(settings: Settings, catalog: Catalog | None = None) -> RebootRules:
+    """Which servers a reboot can reach: a runner token, the signing key and, with a `catalog`, the reboot runbook."""
+    runners = set(settings.runner_tokens) if settings.runner_signing_key else set()
+    if catalog is not None:
+        book = catalog.runbooks.get("reboot_scheduled")
+        runners = {host for host in runners if book is not None and book.allows_host(host)}
+    return RebootRules(frozenset(runners), frozenset(settings.self_rebooting_hosts))
 
 
 def build_security(
@@ -29,6 +39,7 @@ def build_security(
     clock: Callable[[], datetime],
     client: httpx.AsyncClient,
     chat: ChatNotifier,
+    rules: RebootRules | None = None,
 ) -> tuple[SecurityService, RebootQuestions]:
     """The checks in the order their lines appear in the reports, and the reboot questions for the Slack button."""
     locale = settings.locale
@@ -36,7 +47,7 @@ def build_security(
     patches = PatchCheck(
         sessions, signals, clock, settings.security_hosts, self_rebooting=settings.self_rebooting_hosts, locale=locale
     )
-    reboots = RebootQuestions(sessions, chat, clock, self_rebooting=settings.self_rebooting_hosts, locale=locale)
+    reboots = RebootQuestions(sessions, chat, clock, rules=rules or reboot_rules(settings), locale=locale)
     patches.on_reboot_state(reboots.on_patch_report)
     coolify = None
     if settings.coolify_url and settings.coolify_token:

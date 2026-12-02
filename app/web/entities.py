@@ -98,7 +98,7 @@ async def _page(request: Request, entity: Entity, approved: int | None = None) -
         "reboot": reboot,
         "reboot_access": access(request),
         "self_reboot": reboots.self_text(request.app.state.locale)
-        if entity.name in request.app.state.settings.self_rebooting_hosts
+        if entity.name in request.app.state.reboot_rules.self_rebooting
         else "",
         "notice": notice,
         "resources": resources,

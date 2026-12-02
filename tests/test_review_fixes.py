@@ -328,7 +328,8 @@ async def test_taking_back_only_020_still_lets_the_next_start_build_the_tables_w
             "WHERE table_name = 'oncall_person' AND column_name = 'phone'"
         )
         assert await conn.scalar(phone) == 1
-        assert await conn.scalar(text("SELECT count(*) FROM schema_migration WHERE version LIKE '02%'")) == 2
+        recorded = "SELECT count(*) FROM schema_migration WHERE version IN ('020_oncall.sql', '021_escalation.sql')"
+        assert await conn.scalar(text(recorded)) == 2
 
 
 def test_unused_imports_are_not_hiding_a_missing_test():

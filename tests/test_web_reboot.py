@@ -1,19 +1,22 @@
 """Approving a pending reboot on the web pages."""
 
 import base64
+import json
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.i18n import Locale
-from app.models import HostReport, RebootRequest, RunnerHeartbeat
-from app.security.reboot import GRACE, window_text
+from app.models import ActionAudit, ActionJob, HostReport, RebootRequest, RunnerHeartbeat
+from app.security.reboot import GRACE, RebootRules, window_text
 from tests.fakes import EN
 from tests.test_web_actions import LOGIN, ORIGIN, add, fetch, make, query, token_of
 
+SHIPPED_CATALOG = Path(__file__).resolve().parent.parent / "runner" / "catalog.json"
 LOCALE = Locale("en", ZoneInfo("UTC"))  # the app of these tests has no TIMEZONE set
 HOST = "app-1"
 SLACK_TOKEN = "slack-button-value"  # noqa: S105 (made up)
@@ -53,9 +56,9 @@ def ask(client, *, host: str = HOST, **values) -> RebootRequest:
     return add(client, RebootRequest(**{**fields, **values}))
 
 
-def reboot_pending(client, host: str = HOST) -> None:
-    now = datetime.now(UTC)
-    data = {"reboot_required": True, "reboot_packages": ["linux-base"]}
+def reboot_pending(client, host: str = HOST, *, required: bool = True, later: timedelta = timedelta(0)) -> None:
+    now = datetime.now(UTC) + later
+    data = {"reboot_required": required, "reboot_packages": ["linux-base"] if required else []}
     add(client, HostReport(host=host, kind="patches", collected_at=now, received_at=now, data=data))
 
 
@@ -225,7 +228,7 @@ def test_a_server_without_a_runner_gets_no_button(client) -> None:
 def test_a_press_is_refused_when_the_runner_went_away_after_the_page_was_shown(client) -> None:
     row = ask(client)
     token = token_of(confirm(client, row).text)
-    client.app.state.runner_tokens = {}
+    client.app.state.reboot_rules = RebootRules()  # the pages see no runner any more
 
     response = press(client, row, token)
 
@@ -349,6 +352,11 @@ def test_the_other_states_are_said_without_a_button(client, values, text) -> Non
 def test_a_server_that_reboots_itself_cannot_be_approved_even_with_an_open_question(database_url, sessions) -> None:
     app = make(database_url, runner_tokens=RUNNERS, runner_signing_key=SIGNING_KEY, self_rebooting_hosts=[HOST])
     with TestClient(app) as client:
+
+        async def idle(now):  # before the periodic step has retired the question
+            pass
+
+        client.app.state.button_actions.reboots.periodic = idle
         reboot_pending(client)
         row = ask(client)
 
@@ -377,3 +385,114 @@ def test_the_overview_lists_an_open_question_and_counts_it_until_it_is_approved(
     assert "/reboot/" not in reader
     press(client, row, token_of(confirm(client, row).text))
     assert EN.t("web.reboot.attention", host=HOST) not in client.get("/ops", headers=LOGIN).text
+
+
+def reboot_job(client, row: RebootRequest, status: str, **values) -> ActionJob:
+    now = datetime.now(UTC)
+    fields = {
+        "action_id": f"job-{row.id}",
+        "runbook": "reboot_scheduled",
+        "params": {"reboot_request": row.id},
+        "host": row.host,
+        "status": status,
+        "requested_by": "system",
+        "created_at": now,
+        "expires_at": now - timedelta(minutes=1),
+        "reboot_request_id": row.id,
+        "summary": "output of the runner",
+    }
+    return add(client, ActionJob(**{**fields, **values}))
+
+
+def approved(client) -> RebootRequest:
+    return ask(client, status="approved", approved_by="U_BOB", approved_at=datetime.now(UTC))
+
+
+def reboot_line(page: str) -> str:
+    return page.split(f"<dt>{EN.t('web.server.reboot')}</dt>")[1].split("</dd>")[0]
+
+
+@pytest.mark.parametrize("status", ["failed", "rejected", "expired"])
+def test_the_server_page_says_that_the_reboot_job_did_not_work(client, status) -> None:
+    reboot_pending(client)
+    row = approved(client)
+    finished = None if status == "expired" else datetime.now(UTC)
+    job = reboot_job(client, row, status, finished_at=finished)
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    at = LOCALE.date_time(job.finished_at or job.expires_at)
+    assert LOCALE.t(f"web.reboot.job_{status}", at=at) in page
+    assert f'href="/ops/actions/{job.id}"' in page
+    assert EN.t("web.server.reboot_approved") not in page
+    assert "output of the runner" not in reboot_line(page)  # the runbook list below shows it, as for every job
+    assert 'name="token"' not in confirm(client, row).text
+
+
+@pytest.mark.parametrize("status", ["approved", "delivered", "running"])
+def test_a_reboot_job_on_its_way_leaves_the_approval_as_shown(client, status) -> None:
+    reboot_pending(client)
+    reboot_job(client, approved(client), status)
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    assert EN.t("web.server.reboot_approved") in page
+    assert EN.t("web.reboot.job_link") not in page
+
+
+def test_a_newer_report_that_asks_for_nothing_ends_the_warning_of_a_failed_job(client) -> None:
+    row = ask(client, status="expired", approved_by="U_BOB", approved_at=datetime.now(UTC))
+    reboot_job(client, row, "failed", finished_at=datetime.now(UTC))
+    reboot_pending(client, required=False, later=timedelta(seconds=1))  # rebooted by hand
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    assert EN.t("web.server.reboot_none") in reboot_line(page)
+    assert EN.t("web.reboot.job_link") not in page
+
+
+def test_a_failed_job_is_shown_on_a_server_that_now_reboots_itself(database_url, sessions) -> None:
+    app = make(database_url, runner_tokens=RUNNERS, runner_signing_key=SIGNING_KEY, self_rebooting_hosts=[HOST])
+    with TestClient(app) as client:
+        reboot_pending(client)
+        reboot_job(client, approved(client), "failed", finished_at=datetime.now(UTC))
+
+        page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+        assert EN.t("web.reboot.job_link") in reboot_line(page)
+
+
+def test_a_job_retired_early_is_not_dated_in_the_future(client) -> None:
+    reboot_pending(client)
+    now = datetime.now(UTC)
+    job = reboot_job(client, approved(client), "expired", expires_at=now + timedelta(days=2))
+    add(client, ActionAudit(job_id=job.id, at=now, event="expired", actor="system"))
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    assert LOCALE.t("web.reboot.job_expired", at=LOCALE.date_time(now)) in page
+
+
+def test_a_lapsed_question_of_a_server_without_a_runner_is_not_listed(client) -> None:
+    ask(client, host="app-2", expires_at=datetime.now(UTC) - timedelta(seconds=1))
+
+    assert EN.t("web.reboot.attention_blocked", host="app-2") not in client.get("/ops", headers=LOGIN).text
+
+
+@pytest.mark.parametrize("runbook", ["left out of its hosts", "missing"])
+def test_the_installed_catalog_decides_which_servers_get_a_button(database_url, sessions, tmp_path, runbook) -> None:
+    catalog = json.loads(SHIPPED_CATALOG.read_text())
+    if runbook == "missing":
+        del catalog["runbooks"]["reboot_scheduled"]
+    else:
+        catalog["runbooks"]["reboot_scheduled"]["hosts"] = ["app-2"]
+    custom = tmp_path / "catalog.json"
+    custom.write_text(json.dumps(catalog))
+    app = make(database_url, runner_tokens=RUNNERS, runner_signing_key=SIGNING_KEY, catalog_file=custom)
+    with TestClient(app) as client:
+        reboot_pending(client)
+        ask(client)
+
+        page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+        assert EN.t("web.reboot.no_runner") in page and "/reboot/" not in page

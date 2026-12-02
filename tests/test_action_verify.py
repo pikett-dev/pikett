@@ -8,7 +8,7 @@ from app.actions.reboots import RebootJobs
 from app.actions.service import VERIFY_GRACE, ActionService
 from app.actions.verify import SETTLE, ActionVerifier, HttpHealth
 from app.models import ActionJob, RebootRequest
-from app.security.reboot import RebootQuestions
+from app.security.reboot import RebootQuestions, RebootRules
 from app.security.signals import Signals
 from runner.catalog import load_catalog
 from tests.fakes import EN, START
@@ -173,7 +173,7 @@ async def test_a_lost_job_is_checked_too(jobs, verifier, sessions, clock) -> Non
 
 @pytest.fixture
 def reboots(sessions, chat, clock) -> RebootQuestions:
-    return RebootQuestions(sessions, chat, clock, self_rebooting=[], locale=EN)
+    return RebootQuestions(sessions, chat, clock, rules=RebootRules(runners=frozenset({HOST})), locale=EN)
 
 
 async def approve_reboot(sessions, scheduled_for, approved_by="U_ALICE") -> int:
@@ -230,6 +230,27 @@ async def test_the_reboot_job_marks_the_request_done_and_is_executed_once(sessio
     assert (request.status, request.done_at) == ("done", clock())
     await RebootJobs(reboots, jobs, clock).tick()
     assert len(await all_jobs(sessions)) == 1  # a done request is not approved any more
+
+
+@pytest.mark.parametrize("meanwhile", ["approved", "expired", "obsolete"])
+async def test_a_success_that_arrives_late_still_marks_the_reboot_done(
+    sessions, jobs, reboots, clock, meanwhile
+) -> None:
+    request_id = await approve_reboot(sessions, START)
+    await RebootJobs(reboots, jobs, clock).tick()
+    action_id = (await jobs.claim(HOST))["job"]["action_id"]
+    await jobs.started(HOST, action_id)
+    clock.advance(timedelta(minutes=46))
+    await jobs.expire()  # counted as lost
+    async with sessions() as session, session.begin():
+        (await session.get(RebootRequest, request_id)).status = meanwhile  # the window passed, or a report came first
+    clock.advance(timedelta(hours=3))
+
+    await jobs.finished(HOST, action_id, "succeeded", "the server restarted")
+
+    async with sessions() as session:
+        request = await session.get(RebootRequest, request_id)
+    assert (request.status, request.done_at) == ("done", clock())
 
 
 async def test_a_server_without_a_runner_gets_no_reboot_job(sessions, jobs, reboots, clock) -> None:

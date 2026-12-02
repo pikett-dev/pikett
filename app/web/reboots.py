@@ -7,19 +7,28 @@ Slack button stays on the server; the URL names the request by its number.
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.actions.watch import SILENT_AFTER
 from app.i18n import Locale
-from app.models import RebootRequest, RunnerHeartbeat
+from app.models import ActionAudit, ActionJob, RebootRequest, RunnerHeartbeat
 from app.notify.base import LOG_CHANNEL
 from app.notify.slack import LogNotifier
-from app.security.reboot import ASK_FROM, ASK_UNTIL, GRACE, REASON_LIMIT, SELF_REBOOT_AT, window_text
+from app.security.reboot import (
+    ASK_FROM,
+    ASK_UNTIL,
+    REASON_LIMIT,
+    SELF_REBOOT_TIME,
+    RebootRules,
+    lapsed,
+    posted_questions,
+    server_path,
+    window_text,
+)
 from app.web.identity import access, csrf_token, require_access
 from app.web.incident_actions import checked_press
 from app.web.templating import render
@@ -28,13 +37,14 @@ router = APIRouter()
 Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
 SHOWN_PACKAGES = 6
 NOTICE_FOR = timedelta(minutes=5)
+FAILED_JOB = ("failed", "rejected", "expired")  # nothing else follows: one job per approval
 
 
 @dataclass(frozen=True)
 class RebootView:
     """The newest reboot request of a server, as a page shows it."""
 
-    kind: str  # waiting, open, no_runner, self, approved, slot_passed, expired, done or obsolete
+    kind: str  # a state of `RebootRules`, or job_failed
     id: int
     host: str
     text: str  # the state in one sentence
@@ -43,17 +53,18 @@ class RebootView:
     packages: str
     caveat: str = ""  # why an open question may still lead nowhere
     done_at: datetime | None = None
+    job_path: str = ""  # the action page of the job that failed
 
     @property
     def server_path(self) -> str:
-        return f"/servers/{quote(self.host, safe='')}"
+        return server_path(self.host)
 
     def confirm_path(self, *, from_overview: bool = False) -> str:
         return f"{self.server_path}/reboot/{self.id}" + ("?from=overview" if from_overview else "")
 
 
 def self_text(locale: Locale) -> str:
-    return locale.t("web.reboot.self", own=SELF_REBOOT_AT.strftime("%H:%M"))
+    return locale.t("web.reboot.self", own=SELF_REBOOT_TIME)
 
 
 def packages_text(reason: str) -> str:
@@ -67,22 +78,8 @@ def packages_text(reason: str) -> str:
 def _kind(request: Request, row: RebootRequest, now: datetime) -> str | None:
     if row.slack_channel == LOG_CHANNEL or isinstance(getattr(request.app.state, "chat", None), LogNotifier):
         return None  # no Slack: nobody was asked, so there is nothing to approve
-    if row.status == "approved":
-        late = row.scheduled_for is not None and now > row.scheduled_for + GRACE
-        return "slot_passed" if late else "approved"
-    if row.status == "expired":
-        return "slot_passed" if row.approved_at else "expired"
-    if row.status in ("done", "obsolete"):
-        return row.status
-    state = request.app.state
-    if row.host in state.settings.self_rebooting_hosts:
-        return "self"
-    # Without a runner of its own or the signing key no job ever reaches the server.
-    if row.host not in getattr(state, "runner_tokens", {}) or state.settings.runner_signing_key is None:
-        return "no_runner"
-    if row.slack_ts is None or row.expires_at is None:
-        return "waiting"
-    return "open" if now < row.expires_at else "expired"
+    rules: RebootRules = request.app.state.reboot_rules
+    return rules.state(row, now)
 
 
 def view_of(
@@ -102,7 +99,7 @@ def view_of(
         at=locale.date_time(moment) if moment else "",
         start=ASK_FROM.strftime("%H:%M"),
         end=ASK_UNTIL.strftime("%H:%M"),
-        own=SELF_REBOOT_AT.strftime("%H:%M"),
+        own=SELF_REBOOT_TIME,
     )
     return RebootView(
         kind, row.id, row.host, text, row.scheduled_for, when, packages_text(row.reason), done_at=row.done_at
@@ -112,12 +109,32 @@ def view_of(
 async def _view(request: Request, session: AsyncSession, row: RebootRequest, now: datetime) -> RebootView | None:
     """The view of one server's request, with a word of caution when its runner is quiet."""
     view = view_of(request, row, now)
+    if view is not None and view.kind in ("approved", "slot_passed"):
+        view = await _with_failed_job(request, session, view)
     if view is None or view.kind not in ("open", "approved"):
         return view
     seen = await session.get(RunnerHeartbeat, row.host)
     if seen is not None and now - seen.last_seen_at <= SILENT_AFTER:
         return view
     return replace(view, caveat=request.app.state.locale.t("web.reboot.runner_silent"))
+
+
+async def _with_failed_job(request: Request, session: AsyncSession, view: RebootView) -> RebootView:
+    """The view of an approval whose reboot job failed, was rejected or ran out; else the view as it is. The job's
+    output stays on the action page."""
+    job = await session.scalar(
+        select(ActionJob).where(ActionJob.reboot_request_id == view.id, ActionJob.status.in_(FAILED_JOB))
+    )
+    if job is None:
+        return view
+    locale: Locale = request.app.state.locale
+    ended = job.finished_at
+    if ended is None:  # an expired job has no end of its own, and can be retired before `expires_at`
+        ended = await session.scalar(
+            select(func.max(ActionAudit.at)).where(ActionAudit.job_id == job.id, ActionAudit.event == "expired")
+        )
+    text = locale.t(f"web.reboot.job_{job.status}", at=locale.date_time(ended or job.expires_at))
+    return replace(view, kind="job_failed", text=text, job_path=f"/ops/actions/{job.id}")
 
 
 async def latest(request: Request, session: AsyncSession, host: str, now: datetime) -> RebootView | None:
@@ -129,12 +146,8 @@ async def latest(request: Request, session: AsyncSession, host: str, now: dateti
 
 async def open_questions(request: Request, session: AsyncSession, now: datetime) -> list[RebootView]:
     """The posted questions that wait for an approval, also those of a server that nothing can reboot."""
-    rows = await session.scalars(
-        select(RebootRequest)
-        .where(RebootRequest.status == "asked", RebootRequest.slack_ts.is_not(None), RebootRequest.expires_at > now)
-        .order_by(RebootRequest.host)
-    )
-    views = [view_of(request, row, now) for row in rows]
+    rows = await posted_questions(session)
+    views = [view_of(request, row, now) for row in rows if not lapsed(row, now)]  # the tick closes those
     return [view for view in views if view and view.kind in ("open", "no_runner")]
 
 
@@ -203,7 +216,7 @@ async def approve_reboot(
     error = ""
     if request.method == "POST":
         buttons = await checked_press(request, user, scope)
-        if view.kind in ("no_runner", "self", "obsolete"):
+        if view.kind in ("no_runner", "self", "obsolete", "job_failed"):
             error = view.text
         else:
             error = await buttons.handle_reboot(slack_id, f"{row.id}:{row.token}") or ""

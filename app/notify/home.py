@@ -11,11 +11,20 @@ from app.i18n import Locale
 from app.incidents.queries import open_incidents
 from app.models import ActionJob, FixPr, Incident
 from app.notify.blocks import escape
+from app.security.reboot import RebootRules, posted_questions, server_path, window_text
 
 MAX_INCIDENTS = 10  # the tab holds at most 100 blocks; ten incidents are more than a person reads on a phone
 MAX_APPROVALS = 10
 MAX_TITLE = 150  # a section holds 3000 characters; a longer one gets the whole tab refused
 _ICON = {"P1": ":red_circle:", "P2": ":large_orange_circle:", "P3": ":large_yellow_circle:"}
+
+
+def _incident_path(incident_id: int) -> str:
+    return f"/incidents/{incident_id}"
+
+
+def _incident(incident_id: int | None) -> str | None:
+    return _incident_path(incident_id) if incident_id else None
 
 
 def _section(text: str) -> dict[str, Any]:
@@ -30,18 +39,21 @@ class HomeView:
         locale: Locale,
         base_url: str,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        *,
+        reboot_rules: RebootRules,
     ) -> None:
+        self._reboot_rules = reboot_rules
         self._sessions = sessions
         self._oncall_text = oncall_text
         self._locale = locale
         self._base = base_url.rstrip("/")
         self._clock = clock
 
-    def _link(self, incident_id: int) -> dict[str, Any]:
+    def _link(self, path: str) -> dict[str, Any]:
         return {
             "type": "button",
             "text": {"type": "plain_text", "text": self._locale.t("slack.button.details")},
-            "url": f"{self._base}/incidents/{incident_id}",
+            "url": f"{self._base}{path}",
         }
 
     async def build(self) -> dict[str, Any]:
@@ -59,8 +71,11 @@ class HomeView:
             fixes = (
                 await session.scalars(select(FixPr).where(*open_fixes).order_by(FixPr.id.desc()).limit(MAX_APPROVALS))
             ).all()
-            approvals = (await session.scalar(select(func.count()).select_from(ActionJob).where(*open_jobs)) or 0) + (
-                await session.scalar(select(func.count()).select_from(FixPr).where(*open_fixes)) or 0
+            reboots = [r for r in await posted_questions(session) if self._reboot_rules.state(r, now) == "open"]
+            approvals = (
+                (await session.scalar(select(func.count()).select_from(ActionJob).where(*open_jobs)) or 0)
+                + (await session.scalar(select(func.count()).select_from(FixPr).where(*open_fixes)) or 0)
+                + len(reboots)
             )
         blocks: list[dict[str, Any]] = [
             {"type": "header", "text": {"type": "plain_text", "text": t("home.title")}},
@@ -71,24 +86,32 @@ class HomeView:
         if not rows:
             blocks.append(_section(t("home.none")))
         for row in rows:
-            blocks.append({**_section(self._incident_text(row)), "accessory": self._link(row.id)})
+            blocks.append({**_section(self._incident_text(row)), "accessory": self._link(_incident_path(row.id))})
         if total > len(rows):
             blocks.append(_section(t("home.more", n=total - len(rows))))
-        waiting: list[tuple[str, int | None]] = [
-            (t("home.approval.runbook", runbook=escape(job.runbook), host=escape(job.host)), job.incident_id)
+        waiting: list[tuple[str, str | None]] = [
+            (t("home.approval.runbook", runbook=escape(job.runbook), host=escape(job.host)), _incident(job.incident_id))
             for job in jobs
         ]
         waiting += [
-            (t("home.approval.fix", repo=escape(fix.repo), title=escape(fix.title[:MAX_TITLE])), fix.incident_id)
+            (
+                t("home.approval.fix", repo=escape(fix.repo), title=escape(fix.title[:MAX_TITLE])),
+                _incident(fix.incident_id),
+            )
             for fix in fixes
         ]
+        for request in reboots[:MAX_APPROVALS]:
+            assert request.scheduled_for is not None  # noqa: S101 (open questions name their window)
+            when = window_text(self._locale, request.scheduled_for)
+            text = t("home.approval.reboot", host=escape(request.host), when=when)
+            waiting.append((text, server_path(request.host)))
         blocks += [{"type": "divider"}, _section(f"*{t('home.approvals', n=approvals)}*")]
         if not waiting:
             blocks.append(_section(t("home.no_approvals")))
-        for text, incident_id in waiting:
+        for text, path in waiting:
             block = _section(text)
-            if incident_id:
-                block["accessory"] = self._link(incident_id)
+            if path:
+                block["accessory"] = self._link(path)
             blocks.append(block)
         if approvals > len(waiting):
             blocks.append(_section(t("home.more", n=approvals - len(waiting))))
