@@ -7,7 +7,6 @@ Slack button stays on the server; the URL names the request by its number.
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -19,7 +18,16 @@ from app.i18n import Locale
 from app.models import ActionAudit, ActionJob, RebootRequest, RunnerHeartbeat
 from app.notify.base import LOG_CHANNEL
 from app.notify.slack import LogNotifier
-from app.security.reboot import ASK_FROM, ASK_UNTIL, REASON_LIMIT, SELF_REBOOT_AT, RebootRules, window_text
+from app.security.reboot import (
+    ASK_FROM,
+    ASK_UNTIL,
+    REASON_LIMIT,
+    SELF_REBOOT_TIME,
+    RebootRules,
+    posted_questions,
+    server_path,
+    window_text,
+)
 from app.web.identity import access, csrf_token, require_access
 from app.web.incident_actions import checked_press
 from app.web.templating import render
@@ -48,14 +56,14 @@ class RebootView:
 
     @property
     def server_path(self) -> str:
-        return f"/servers/{quote(self.host, safe='')}"
+        return server_path(self.host)
 
     def confirm_path(self, *, from_overview: bool = False) -> str:
         return f"{self.server_path}/reboot/{self.id}" + ("?from=overview" if from_overview else "")
 
 
 def self_text(locale: Locale) -> str:
-    return locale.t("web.reboot.self", own=SELF_REBOOT_AT.strftime("%H:%M"))
+    return locale.t("web.reboot.self", own=SELF_REBOOT_TIME)
 
 
 def packages_text(reason: str) -> str:
@@ -90,7 +98,7 @@ def view_of(
         at=locale.date_time(moment) if moment else "",
         start=ASK_FROM.strftime("%H:%M"),
         end=ASK_UNTIL.strftime("%H:%M"),
-        own=SELF_REBOOT_AT.strftime("%H:%M"),
+        own=SELF_REBOOT_TIME,
     )
     return RebootView(
         kind, row.id, row.host, text, row.scheduled_for, when, packages_text(row.reason), done_at=row.done_at
@@ -137,11 +145,7 @@ async def latest(request: Request, session: AsyncSession, host: str, now: dateti
 
 async def open_questions(request: Request, session: AsyncSession, now: datetime) -> list[RebootView]:
     """The posted questions that wait for an approval, also those of a server that nothing can reboot."""
-    rows = await session.scalars(
-        select(RebootRequest)
-        .where(RebootRequest.status == "asked", RebootRequest.slack_ts.is_not(None), RebootRequest.expires_at > now)
-        .order_by(RebootRequest.host)
-    )
+    rows = await posted_questions(session)
     views = [view_of(request, row, now) for row in rows]
     return [view for view in views if view and view.kind in ("open", "no_runner")]
 

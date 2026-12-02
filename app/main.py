@@ -109,6 +109,7 @@ def create_app(
                 settings.catalog_file, required="catalog_file" in settings.model_fields_set
             )
             actions = ButtonActions(settings.slack_allowed_users, locale)
+            rules = reboot_rules(settings)
             slack: SlackNotifier | None = None
             if chat is None and settings.slack_bot_token and settings.slack_app_token:
                 slack = SlackNotifier(
@@ -126,7 +127,7 @@ def create_app(
                         locale,
                         settings.base_url,
                         clock,
-                        reboot_rules=reboot_rules(settings),
+                        reboot_rules=rules,
                     ),
                 )
             log_notifier = LogNotifier()
@@ -203,9 +204,9 @@ def create_app(
                 )
                 actions.analysis = analysis
             app.state.analysis = analysis
-            security, actions.reboots = build_security(settings, sessions, service, clock, client, active_chat)
+            security, actions.reboots = build_security(settings, sessions, service, clock, client, active_chat, rules)
             app.state.security = security
-            app.state.reboot_rules = actions.reboots.rules
+            app.state.reboot_rules = rules
             app.state.host_report_tokens = {h: t.get_secret_value() for h, t in settings.host_report_tokens.items()}
             action_jobs = ActionService(
                 sessions,

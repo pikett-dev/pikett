@@ -34,6 +34,7 @@ def build_security(
     clock: Callable[[], datetime],
     client: httpx.AsyncClient,
     chat: ChatNotifier,
+    rules: RebootRules | None = None,
 ) -> tuple[SecurityService, RebootQuestions]:
     """The checks in the order their lines appear in the reports, and the reboot questions for the Slack button."""
     locale = settings.locale
@@ -41,7 +42,7 @@ def build_security(
     patches = PatchCheck(
         sessions, signals, clock, settings.security_hosts, self_rebooting=settings.self_rebooting_hosts, locale=locale
     )
-    reboots = RebootQuestions(sessions, chat, clock, rules=reboot_rules(settings), locale=locale)
+    reboots = RebootQuestions(sessions, chat, clock, rules=rules or reboot_rules(settings), locale=locale)
     patches.on_reboot_state(reboots.on_patch_report)
     coolify = None
     if settings.coolify_url and settings.coolify_token:

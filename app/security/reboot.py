@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -35,6 +36,7 @@ REBOOT_AT = time(4, 0)
 # A server in `self_rebooting_hosts` restarts itself on Sundays when /var/run/reboot-required exists: the cron job
 # /etc/cron.d/ops-weekly-reboot written by deploy/ops-server/cloud-init.yaml (`0 5 * * 0`). Keep both in step.
 SELF_REBOOT_AT = time(5, 0)
+SELF_REBOOT_TIME = SELF_REBOOT_AT.strftime("%H:%M")  # as texts name it
 SELF_REBOOT_DONE_AFTER = timedelta(minutes=30)  # a report written before the reboot is judged this long after it
 # The patch report arrives at 03:40; the question waits until people are awake, or nobody could press in time.
 ASK_FROM, ASK_UNTIL = time(8, 0), time(21, 0)
@@ -71,6 +73,24 @@ def lapsed(request: RebootRequest, now: datetime) -> bool:
     if request.status == "approved":
         return request.scheduled_for is not None and now > request.scheduled_for + GRACE
     return request.expires_at is not None and now >= request.expires_at
+
+
+def server_path(host: str) -> str:
+    return f"/servers/{quote(host, safe='')}"
+
+
+async def posted_questions(session: AsyncSession) -> list[RebootRequest]:
+    """Questions that are in Slack and nobody decided yet, by server. `RebootRules` says which can be approved."""
+    rows = await session.scalars(
+        select(RebootRequest)
+        .where(
+            RebootRequest.status == "asked",
+            RebootRequest.slack_ts.is_not(None),
+            RebootRequest.slack_channel != LOG_CHANNEL,
+        )
+        .order_by(RebootRequest.host)
+    )
+    return list(rows)
 
 
 @dataclass(frozen=True)
@@ -145,7 +165,7 @@ def question(locale: Locale, request: RebootRequest, rules: RebootRules) -> tupl
     elif request.status == "expired":
         text = locale.t("security.reboot.expired", head=head)
     elif request.status == "obsolete" and request.retired_for_self_reboot:
-        text = locale.t("security.reboot.self", head=head, own=SELF_REBOOT_AT.strftime("%H:%M"))
+        text = locale.t("security.reboot.self", head=head, own=SELF_REBOOT_TIME)
     elif request.status == "obsolete":
         text = locale.t("security.reboot.obsolete", head=head)
     else:
@@ -200,12 +220,9 @@ class RebootQuestions(CheckBase):
                     RebootRequest(host=report.host, reason=reason, requested_at=now, status="asked", token=token)
                 )
         # Only this server's message: a slow Slack must not hold up a report with the retries of all the others.
-        await self._step(now, sync_host=report.host)
+        await self.periodic(now, sync_host=report.host)
 
-    async def periodic(self, now: datetime) -> None:
-        await self._step(now)
-
-    async def _step(self, now: datetime, *, sync_host: str | None = None) -> None:
+    async def periodic(self, now: datetime, *, sync_host: str | None = None) -> None:
         """Let old questions and missed approvals expire, retire the questions of servers that now reboot themselves,
         bring posted messages up to date, and post waiting questions in the daytime (again after a Slack failure)."""
         async with self._sessions() as session:
@@ -221,7 +238,11 @@ class RebootQuestions(CheckBase):
         if ASK_FROM <= now.astimezone(self._locale.tz).time() < ASK_UNTIL:
             async with self._sessions() as session:
                 waiting = await session.scalars(
-                    select(RebootRequest.id).where(RebootRequest.status == "asked", RebootRequest.slack_ts.is_(None))
+                    select(RebootRequest.id).where(
+                        RebootRequest.status == "asked",
+                        RebootRequest.slack_ts.is_(None),
+                        or_(RebootRequest.next_post_at.is_(None), RebootRequest.next_post_at <= self._clock()),
+                    )
                 )
             for request_id in waiting.all():
                 await self._post(request_id)
@@ -321,7 +342,7 @@ class RebootQuestions(CheckBase):
                 return self._locale.t("errors.reboot_approved")
             state = self.rules.state(request, now)
             if state == "self":
-                return self._locale.t("errors.reboot_self", own=SELF_REBOOT_AT.strftime("%H:%M"))
+                return self._locale.t("errors.reboot_self", own=SELF_REBOOT_TIME)
             if state == "no_runner":
                 return self._locale.t("errors.reboot_no_runner")
             if state != "open":

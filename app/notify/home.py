@@ -3,17 +3,15 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.i18n import Locale
 from app.incidents.queries import open_incidents
-from app.models import ActionJob, FixPr, Incident, RebootRequest
-from app.notify.base import LOG_CHANNEL
+from app.models import ActionJob, FixPr, Incident
 from app.notify.blocks import escape
-from app.security.reboot import RebootRules, window_text
+from app.security.reboot import RebootRules, posted_questions, server_path, window_text
 
 MAX_INCIDENTS = 10  # the tab holds at most 100 blocks; ten incidents are more than a person reads on a phone
 MAX_APPROVALS = 10
@@ -21,8 +19,12 @@ MAX_TITLE = 150  # a section holds 3000 characters; a longer one gets the whole 
 _ICON = {"P1": ":red_circle:", "P2": ":large_orange_circle:", "P3": ":large_yellow_circle:"}
 
 
+def _incident_path(incident_id: int) -> str:
+    return f"/incidents/{incident_id}"
+
+
 def _incident(incident_id: int | None) -> str | None:
-    return f"/incidents/{incident_id}" if incident_id else None
+    return _incident_path(incident_id) if incident_id else None
 
 
 def _section(text: str) -> dict[str, Any]:
@@ -38,9 +40,9 @@ class HomeView:
         base_url: str,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         *,
-        reboot_rules: RebootRules | None = None,
+        reboot_rules: RebootRules,
     ) -> None:
-        self._reboot_rules = reboot_rules or RebootRules()
+        self._reboot_rules = reboot_rules
         self._sessions = sessions
         self._oncall_text = oncall_text
         self._locale = locale
@@ -53,18 +55,6 @@ class HomeView:
             "text": {"type": "plain_text", "text": self._locale.t("slack.button.details")},
             "url": f"{self._base}{path}",
         }
-
-    async def _open_reboots(self, session: AsyncSession, now: datetime) -> list[RebootRequest]:
-        rows = await session.scalars(
-            select(RebootRequest)
-            .where(
-                RebootRequest.status == "asked",
-                RebootRequest.slack_ts.is_not(None),
-                RebootRequest.slack_channel != LOG_CHANNEL,
-            )
-            .order_by(RebootRequest.host)
-        )
-        return [row for row in rows if self._reboot_rules.state(row, now) == "open"]
 
     async def build(self) -> dict[str, Any]:
         t = self._locale.t
@@ -81,7 +71,7 @@ class HomeView:
             fixes = (
                 await session.scalars(select(FixPr).where(*open_fixes).order_by(FixPr.id.desc()).limit(MAX_APPROVALS))
             ).all()
-            reboots = await self._open_reboots(session, now)
+            reboots = [r for r in await posted_questions(session) if self._reboot_rules.state(r, now) == "open"]
             approvals = (
                 (await session.scalar(select(func.count()).select_from(ActionJob).where(*open_jobs)) or 0)
                 + (await session.scalar(select(func.count()).select_from(FixPr).where(*open_fixes)) or 0)
@@ -96,7 +86,7 @@ class HomeView:
         if not rows:
             blocks.append(_section(t("home.none")))
         for row in rows:
-            blocks.append({**_section(self._incident_text(row)), "accessory": self._link(f"/incidents/{row.id}")})
+            blocks.append({**_section(self._incident_text(row)), "accessory": self._link(_incident_path(row.id))})
         if total > len(rows):
             blocks.append(_section(t("home.more", n=total - len(rows))))
         waiting: list[tuple[str, str | None]] = [
@@ -114,7 +104,7 @@ class HomeView:
             assert request.scheduled_for is not None  # noqa: S101 (open questions name their window)
             when = window_text(self._locale, request.scheduled_for)
             text = t("home.approval.reboot", host=escape(request.host), when=when)
-            waiting.append((text, f"/servers/{quote(request.host, safe='')}"))
+            waiting.append((text, server_path(request.host)))
         blocks += [{"type": "divider"}, _section(f"*{t('home.approvals', n=approvals)}*")]
         if not waiting:
             blocks.append(_section(t("home.no_approvals")))

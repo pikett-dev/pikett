@@ -76,7 +76,7 @@ async def test_the_reason_an_analysis_did_not_start_is_the_reply(actions, servic
 
 
 async def test_the_home_tab_lists_open_incidents_with_a_link_and_escapes_the_title(sessions, service) -> None:
-    home = HomeView(sessions, lambda: "On call: Alice", EN, "http://ops.test/")
+    home = HomeView(sessions, lambda: "On call: Alice", EN, "http://ops.test/", reboot_rules=RebootRules())
     empty = await home.build()
     assert empty["type"] == "home" and "Nothing is open." in str(empty)
 
@@ -115,7 +115,9 @@ def job(number: int, **values) -> ActionJob:
 
 
 def home_view(sessions, locale=EN) -> HomeView:
-    return HomeView(sessions, lambda: "On call: Alice", locale, "http://ops.test", lambda: START)
+    return HomeView(
+        sessions, lambda: "On call: Alice", locale, "http://ops.test", lambda: START, reboot_rules=RebootRules()
+    )
 
 
 def texts(view) -> list[str]:

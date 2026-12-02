@@ -28,7 +28,7 @@
     {% if (pending or unresolved or (decided and reboot.kind == 'approved')) and reboot.packages %} <span class="muted">{{ reboot.packages }}</span>
     {% elif required and p.reboot_packages %} <span class="muted">{{ p.reboot_packages[:6] | join(', ') }}</span>{% endif %}
     {% if self_reboot and (required or pending) and not (decided and reboot.kind == 'approved') and not failed %}<div>{{ self_reboot }}</div>
-    {% elif asked and (pending or decided or unresolved or (not failed and (not p or p.error or required))) %}<div>{{ reboot.text }}</div>
+    {% elif asked and (pending or decided or not p or p.error or required) %}<div>{{ reboot.text }}</div>
       {% if failed %}<div><a href="{{ reboot.job_path }}">{{ t('web.reboot.job_link') }}<span class="sr"> {{ t('web.reboot.for_host', host=reboot.host) }}</span></a></div>{% endif %}
       {% if reboot.caveat %}<div class="muted small">{{ reboot.caveat }}</div>{% endif %}
       {% if reboot.kind == 'open' %}{% if reboot_access.can_act %}<p class="actions"><a class="btn primary" href="{{ reboot.confirm_path() }}">{{ t('web.reboot.button') }}<span class="sr"> {{ t('web.reboot.for_host', host=reboot.host) }}</span></a></p>
