@@ -198,6 +198,7 @@ def create_app(
             app.state.analysis = analysis
             security, actions.reboots = build_security(settings, sessions, service, clock, client, active_chat)
             app.state.security = security
+            app.state.reboot_rules = actions.reboots.rules
             app.state.host_report_tokens = {h: t.get_secret_value() for h, t in settings.host_report_tokens.items()}
             action_jobs = ActionService(
                 sessions,

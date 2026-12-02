@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.i18n import Locale
 from app.models import HostReport, RebootRequest, RunnerHeartbeat
-from app.security.reboot import GRACE, window_text
+from app.security.reboot import GRACE, RebootRules, window_text
 from tests.fakes import EN
 from tests.test_web_actions import LOGIN, ORIGIN, add, fetch, make, query, token_of
 
@@ -225,7 +225,7 @@ def test_a_server_without_a_runner_gets_no_button(client) -> None:
 def test_a_press_is_refused_when_the_runner_went_away_after_the_page_was_shown(client) -> None:
     row = ask(client)
     token = token_of(confirm(client, row).text)
-    client.app.state.runner_tokens = {}
+    client.app.state.reboot_rules = RebootRules()  # the pages see no runner any more
 
     response = press(client, row, token)
 

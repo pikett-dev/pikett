@@ -16,10 +16,15 @@ from app.security.intrusion import CrowdSecCheck, SshLoginCheck
 from app.security.lynis import LynisCheck
 from app.security.osv import OsvCheck, OsvCliScanner
 from app.security.patches import PatchCheck
-from app.security.reboot import RebootQuestions
+from app.security.reboot import RebootQuestions, RebootRules
 from app.security.service import SecurityService
 from app.security.signals import Signals
 from app.security.trivy import TrivyCheck
+
+
+def reboot_rules(settings: Settings) -> RebootRules:
+    runners = settings.runner_tokens if settings.runner_signing_key else {}
+    return RebootRules(frozenset(runners), frozenset(settings.self_rebooting_hosts))
 
 
 def build_security(
@@ -36,7 +41,7 @@ def build_security(
     patches = PatchCheck(
         sessions, signals, clock, settings.security_hosts, self_rebooting=settings.self_rebooting_hosts, locale=locale
     )
-    reboots = RebootQuestions(sessions, chat, clock, self_rebooting=settings.self_rebooting_hosts, locale=locale)
+    reboots = RebootQuestions(sessions, chat, clock, rules=reboot_rules(settings), locale=locale)
     patches.on_reboot_state(reboots.on_patch_report)
     coolify = None
     if settings.coolify_url and settings.coolify_token:

@@ -19,7 +19,7 @@ from app.i18n import Locale
 from app.models import RebootRequest, RunnerHeartbeat
 from app.notify.base import LOG_CHANNEL
 from app.notify.slack import LogNotifier
-from app.security.reboot import ASK_FROM, ASK_UNTIL, GRACE, REASON_LIMIT, SELF_REBOOT_AT, window_text
+from app.security.reboot import ASK_FROM, ASK_UNTIL, REASON_LIMIT, SELF_REBOOT_AT, RebootRules, window_text
 from app.web.identity import access, csrf_token, require_access
 from app.web.incident_actions import checked_press
 from app.web.templating import render
@@ -67,22 +67,8 @@ def packages_text(reason: str) -> str:
 def _kind(request: Request, row: RebootRequest, now: datetime) -> str | None:
     if row.slack_channel == LOG_CHANNEL or isinstance(getattr(request.app.state, "chat", None), LogNotifier):
         return None  # no Slack: nobody was asked, so there is nothing to approve
-    if row.status == "approved":
-        late = row.scheduled_for is not None and now > row.scheduled_for + GRACE
-        return "slot_passed" if late else "approved"
-    if row.status == "expired":
-        return "slot_passed" if row.approved_at else "expired"
-    if row.status in ("done", "obsolete"):
-        return row.status
-    state = request.app.state
-    if row.host in state.settings.self_rebooting_hosts:
-        return "self"
-    # Without a runner of its own or the signing key no job ever reaches the server.
-    if row.host not in getattr(state, "runner_tokens", {}) or state.settings.runner_signing_key is None:
-        return "no_runner"
-    if row.slack_ts is None or row.expires_at is None:
-        return "waiting"
-    return "open" if now < row.expires_at else "expired"
+    rules: RebootRules = request.app.state.reboot_rules
+    return rules.state(row, now)
 
 
 def view_of(

@@ -8,7 +8,7 @@ from app.actions.reboots import RebootJobs
 from app.actions.service import VERIFY_GRACE, ActionService
 from app.actions.verify import SETTLE, ActionVerifier, HttpHealth
 from app.models import ActionJob, RebootRequest
-from app.security.reboot import RebootQuestions
+from app.security.reboot import RebootQuestions, RebootRules
 from app.security.signals import Signals
 from runner.catalog import load_catalog
 from tests.fakes import EN, START
@@ -173,7 +173,7 @@ async def test_a_lost_job_is_checked_too(jobs, verifier, sessions, clock) -> Non
 
 @pytest.fixture
 def reboots(sessions, chat, clock) -> RebootQuestions:
-    return RebootQuestions(sessions, chat, clock, self_rebooting=[], locale=EN)
+    return RebootQuestions(sessions, chat, clock, rules=RebootRules(runners=frozenset({HOST})), locale=EN)
 
 
 async def approve_reboot(sessions, scheduled_for, approved_by="U_ALICE") -> int:

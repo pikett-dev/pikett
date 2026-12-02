@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 from app.db import migrate
 from app.models import RebootRequest
 from app.notify.slack import ButtonActions
-from app.security.reboot import RebootQuestions, next_window
+from app.security.reboot import GRACE, RebootQuestions, RebootRules, next_window
 from app.security.service import SecurityService
 from app.security.signals import Signals
 from tests.conftest import run_script
@@ -16,6 +16,7 @@ from tests.fakes import EN, TZ
 from tests.security_helpers import report
 
 HOST = "app-1"
+RULES = RebootRules(runners=frozenset({HOST, "ops-server"}), self_rebooting=frozenset({"ops-server"}))
 MIGRATIONS = Path(__file__).resolve().parent.parent / "app" / "migrations"
 # Saturday 2026-11-14, 09:00 Vienna: daytime, so a question goes out right away.
 SATURDAY = datetime(2026, 11, 14, 8, 0, tzinfo=UTC)
@@ -26,7 +27,7 @@ MONDAY = datetime(2026, 11, 16, 8, 0, tzinfo=UTC)
 @pytest.fixture
 def reboots(sessions, chat, clock):
     clock.now = SATURDAY
-    return RebootQuestions(sessions, chat, clock, self_rebooting=["ops-server"], locale=EN)
+    return RebootQuestions(sessions, chat, clock, rules=RULES, locale=EN)
 
 
 @pytest.fixture
@@ -280,7 +281,7 @@ async def test_the_patch_check_hands_its_reports_to_the_questions(sessions, serv
     clock.now = SATURDAY
     signals = Signals(sessions, service, clock)
     patches_check = PatchCheck(sessions, signals, clock, [HOST], self_rebooting=[], locale=EN)
-    reboots = RebootQuestions(sessions, chat, clock, self_rebooting=[], locale=EN)
+    reboots = RebootQuestions(sessions, chat, clock, rules=RULES, locale=EN)
     patches_check.on_reboot_state(reboots.on_patch_report)
     security = SecurityService(sessions, signals, clock, [patches_check, reboots], locale=EN)
 
@@ -360,3 +361,47 @@ async def test_migration_022_goes_down_and_up_again_and_leaves_old_messages_alon
             ("app-3", "before-022", 0),
             ("app-4", "before-022", 0),
         ]
+
+
+def row(**values) -> RebootRequest:
+    fields = {
+        "host": HOST,
+        "status": "asked",
+        "slack_ts": "m-1",
+        "expires_at": SUNDAY_FOUR,
+        "scheduled_for": SUNDAY_FOUR,
+    }
+    return RebootRequest(**{**fields, **values})
+
+
+@pytest.mark.parametrize(
+    ("values", "now", "state"),
+    [
+        ({}, SATURDAY, "open"),
+        ({}, SUNDAY_FOUR, "expired"),
+        ({"slack_ts": None, "expires_at": None}, SATURDAY, "waiting"),
+        ({"host": "app-9"}, SATURDAY, "no_runner"),
+        ({"host": "ops-server"}, SATURDAY, "self"),
+        ({"host": "ops-server", "status": "obsolete"}, SATURDAY, "self"),
+        ({"status": "obsolete"}, SATURDAY, "obsolete"),
+        ({"status": "expired"}, SATURDAY, "expired"),
+        ({"status": "expired", "approved_at": SATURDAY}, SATURDAY, "slot_passed"),
+        ({"status": "approved"}, SUNDAY_FOUR + GRACE, "approved"),
+        ({"status": "approved"}, SUNDAY_FOUR + GRACE + timedelta(seconds=1), "slot_passed"),
+        ({"status": "approved", "host": "ops-server"}, SATURDAY, "approved"),
+        ({"status": "done", "host": "app-9"}, SATURDAY, "done"),
+    ],
+)
+def test_the_state_of_a_request(values, now, state):
+    assert RULES.state(row(**values), now) == state
+
+
+async def test_a_server_without_a_runner_is_asked_without_a_button(reboots, buttons, sessions, chat, clock):
+    await patches(reboots, clock, host="app-9")
+
+    [(text, blocks)] = chat.messages
+    assert "app-9* needs a reboot" in text and "reboot it by hand" in text and len(blocks) == 1
+    [request] = await requests(sessions)
+    pressed = await buttons.handle_reboot("U_ALICE", f"{request.id}:{request.token}")
+    assert pressed == EN.t("errors.reboot_no_runner")
+    assert (await requests(sessions))[0].status == "asked"

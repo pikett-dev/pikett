@@ -12,6 +12,7 @@ import hmac
 import logging
 import secrets
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 from typing import Any
 
@@ -55,12 +56,48 @@ def window_text(locale: Locale, moment: datetime) -> str:
     return at
 
 
-def question(locale: Locale, request: RebootRequest) -> tuple[str, list[dict[str, Any]]]:
+def lapsed(request: RebootRequest, now: datetime) -> bool:
+    """Whether an open question or approval has run out."""
+    if request.status == "approved":
+        return request.scheduled_for is not None and now > request.scheduled_for + GRACE
+    return request.expires_at is not None and now >= request.expires_at
+
+
+@dataclass(frozen=True)
+class RebootRules:
+    """What a reboot request counts as. Slack, the App Home and the web pages all ask here."""
+
+    runners: frozenset[str] = frozenset()  # servers a reboot job can reach: a runner token and the signing key
+    self_rebooting: frozenset[str] = frozenset()
+
+    def state(self, request: RebootRequest, now: datetime) -> str:
+        """waiting, open, no_runner, self, approved, slot_passed, expired, done or obsolete."""
+        if request.status == "done":
+            return "done"
+        if request.status == "approved":
+            return "slot_passed" if lapsed(request, now) else "approved"
+        if request.status == "expired":
+            return "slot_passed" if request.approved_at else "expired"
+        # A server added to the self-rebooting ones while its question was open restarts on its own.
+        if request.host in self.self_rebooting:
+            return "self"
+        if request.status == "obsolete":
+            return "obsolete"
+        if request.host not in self.runners:
+            return "no_runner"
+        if request.slack_ts is None or request.expires_at is None:
+            return "waiting"
+        return "expired" if lapsed(request, now) else "open"
+
+
+def question(locale: Locale, request: RebootRequest, rules: RebootRules) -> tuple[str, list[dict[str, Any]]]:
     """The Slack message for the request in its current state."""
     head = locale.t("security.reboot.head", host=request.host)
     if request.reason:
         head += f" ({request.reason})"
-    if request.status == "asked":
+    if request.status == "asked" and request.host not in rules.runners:
+        text = locale.t("security.reboot.no_runner", head=head)
+    elif request.status == "asked":
         assert request.scheduled_for is not None  # noqa: S101 (posted rows)
         when = window_text(locale, request.scheduled_for)
         text = locale.t("security.reboot.asked", head=head, when=when)
@@ -84,7 +121,7 @@ def question(locale: Locale, request: RebootRequest) -> tuple[str, list[dict[str
             {"type": "section", "text": {"type": "mrkdwn", "text": text}},
             {"type": "actions", "elements": [button]},
         ]
-    if request.status == "approved":
+    elif request.status == "approved":
         assert request.approved_at is not None and request.scheduled_for is not None  # noqa: S101
         text = locale.t(
             "security.reboot.approved",
@@ -111,18 +148,18 @@ class RebootQuestions(CheckBase):
         chat: ChatNotifier,
         clock: Callable[[], datetime],
         *,
-        self_rebooting: list[str],
+        rules: RebootRules,
         locale: Locale,
     ) -> None:
         self._locale = locale
         self._sessions = sessions
         self._chat = chat
         self._clock = clock
-        self._self_rebooting = set(self_rebooting)
+        self.rules = rules
 
     async def on_patch_report(self, report: HostReport) -> None:
         """Ask when the server needs a reboot; retire the question when it no longer does."""
-        if report.host in self._self_rebooting:
+        if report.host in self.rules.self_rebooting:
             return
         now = self._clock()
         needed = bool(report.data.get("reboot_required"))
@@ -135,7 +172,7 @@ class RebootQuestions(CheckBase):
                 .where(RebootRequest.host == report.host, RebootRequest.status.in_(OPEN))
                 .with_for_update()  # a button press must not be overwritten by what this report decides
             )
-            if current is not None and self._expired(current, now):
+            if current is not None and lapsed(current, now):
                 current.status = "expired"
                 stale = current.id
                 await session.flush()  # frees the host for the new question (one open row per host)
@@ -154,12 +191,6 @@ class RebootQuestions(CheckBase):
             await self._refresh(stale, reason=packages)
         await self.periodic(now)
 
-    @staticmethod
-    def _expired(request: RebootRequest, now: datetime) -> bool:
-        if request.status == "approved":
-            return request.scheduled_for is not None and now > request.scheduled_for + GRACE
-        return request.expires_at is not None and now >= request.expires_at
-
     async def _refresh(self, request_id: int, *, reason: str | None = None) -> None:
         """Bring the Slack message up to date, with other packages when `reason` is given. The row stays locked while
         Slack answers, so a slow edit cannot put an old state back over a newer one. Other packages are only stored
@@ -173,7 +204,7 @@ class RebootQuestions(CheckBase):
                     request.reason = reason
                 if request.slack_channel is None or request.slack_ts is None:
                     return
-                text, blocks = question(self._locale, request)
+                text, blocks = question(self._locale, request, self.rules)
                 await self._chat.update_message(request.slack_channel, request.slack_ts, text, blocks)
         except Exception:
             log.exception("updating the reboot question %s failed", request_id)
@@ -188,10 +219,10 @@ class RebootQuestions(CheckBase):
             if request.status == "asked" and request.slack_ts is None:
                 if daytime:
                     await self._post(request.id)
-            elif self._expired(request, now):
+            elif lapsed(request, now):
                 async with self._sessions() as session, session.begin():
                     row = await session.get(RebootRequest, request.id, with_for_update=True)
-                    if row is None or row.status not in OPEN or not self._expired(row, now):
+                    if row is None or row.status not in OPEN or not lapsed(row, now):
                         continue
                     row.status = "expired"
                 await self._refresh(row.id)
@@ -210,7 +241,7 @@ class RebootQuestions(CheckBase):
                 request.token = secrets.token_urlsafe(16)
                 # The time the button names is the time that is approved, and the button works until then.
                 request.scheduled_for = request.expires_at = next_window(self._clock(), self._locale.tz)
-                text, blocks = question(self._locale, request)
+                text, blocks = question(self._locale, request, self.rules)
                 request.slack_channel, request.slack_ts = await self._chat.post_ops_message(text, blocks)
         except Exception:
             log.exception("posting the reboot question %s for %s failed, retrying", request_id, host)
@@ -228,8 +259,12 @@ class RebootQuestions(CheckBase):
                 return self._locale.t("errors.approval_unknown")
             if request.status == "approved":
                 return self._locale.t("errors.reboot_approved")
-            # A server added to the self-rebooting ones while its question was open restarts on its own.
-            if request.status != "asked" or self._expired(request, now) or request.host in self._self_rebooting:
+            state = self.rules.state(request, now)
+            if state == "self":
+                return self._locale.t("errors.reboot_self", own=SELF_REBOOT_AT.strftime("%H:%M"))
+            if state == "no_runner":
+                return self._locale.t("errors.reboot_no_runner")
+            if state != "open":
                 return self._locale.t("errors.reboot_expired")
             request.status = "approved"
             request.approved_by, request.approved_at = user_id, now
