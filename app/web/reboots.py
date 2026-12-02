@@ -24,6 +24,7 @@ from app.security.reboot import (
     REASON_LIMIT,
     SELF_REBOOT_TIME,
     RebootRules,
+    lapsed,
     posted_questions,
     server_path,
     window_text,
@@ -146,7 +147,7 @@ async def latest(request: Request, session: AsyncSession, host: str, now: dateti
 async def open_questions(request: Request, session: AsyncSession, now: datetime) -> list[RebootView]:
     """The posted questions that wait for an approval, also those of a server that nothing can reboot."""
     rows = await posted_questions(session)
-    views = [view_of(request, row, now) for row in rows]
+    views = [view_of(request, row, now) for row in rows if not lapsed(row, now)]  # the tick closes those
     return [view for view in views if view and view.kind in ("open", "no_runner")]
 
 

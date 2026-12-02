@@ -20,10 +20,15 @@ from app.security.reboot import RebootQuestions, RebootRules
 from app.security.service import SecurityService
 from app.security.signals import Signals
 from app.security.trivy import TrivyCheck
+from runner.catalog import Catalog
 
 
-def reboot_rules(settings: Settings) -> RebootRules:
-    runners = settings.runner_tokens if settings.runner_signing_key else {}
+def reboot_rules(settings: Settings, catalog: Catalog | None = None) -> RebootRules:
+    """Which servers a reboot can reach: a runner token, the signing key and, with a `catalog`, the reboot runbook."""
+    runners = set(settings.runner_tokens) if settings.runner_signing_key else set()
+    if catalog is not None:
+        book = catalog.runbooks.get("reboot_scheduled")
+        runners = {host for host in runners if book is not None and book.allows_host(host)}
     return RebootRules(frozenset(runners), frozenset(settings.self_rebooting_hosts))
 
 

@@ -207,7 +207,7 @@ Removing the software does not remove the access you created for it:
 
 ### Buttons on the incident page
 
-The same settings switch on the approval of a pending reboot: the overview lists each open question under what needs you, and the page of the server has the button. It approves the window the question names, updates the Slack message and cannot be withdrawn. Only a posted question can be approved, and only for a server with a runner and a configured signing key; the same holds for the Slack button, and without them the question is posted without a button. If the job of an approved reboot fails, is rejected or runs out, the page of the server says so and links to the action.
+The same settings switch on the approval of a pending reboot: the overview lists each open question under what needs you, and the page of the server has the button. It approves the window the question names, updates the Slack message and cannot be withdrawn. Only a posted question can be approved, and only for a server with a runner, a configured signing key and the `reboot_scheduled` runbook in the catalog; the same holds for the Slack button, and without them the question is posted without a button. If the job of an approved reboot fails, is rejected or runs out, the page of the server says so and links to the action.
 
 A message of a reboot question that Slack did not update is tried again every 5 minutes (for a finished question until 14 days after the window it named). A question Slack did not take is posted again after 15 minutes, 1 hour, 4 hours and then once every 24 hours, between 08:00 and 21:00: Slack may have delivered a message although the call failed, and only the newest one can approve.
 

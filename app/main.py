@@ -109,7 +109,7 @@ def create_app(
                 settings.catalog_file, required="catalog_file" in settings.model_fields_set
             )
             actions = ButtonActions(settings.slack_allowed_users, locale)
-            rules = reboot_rules(settings)
+            rules = reboot_rules(settings, catalog)
             slack: SlackNotifier | None = None
             if chat is None and settings.slack_bot_token and settings.slack_app_token:
                 slack = SlackNotifier(

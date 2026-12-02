@@ -468,3 +468,9 @@ def test_a_job_retired_early_is_not_dated_in_the_future(client) -> None:
     page = client.get(f"/servers/{HOST}", headers=LOGIN).text
 
     assert LOCALE.t("web.reboot.job_expired", at=LOCALE.date_time(now)) in page
+
+
+def test_a_lapsed_question_of_a_server_without_a_runner_is_not_listed(client) -> None:
+    ask(client, host="app-2", expires_at=datetime.now(UTC) - timedelta(seconds=1))
+
+    assert EN.t("web.reboot.attention_blocked", host="app-2") not in client.get("/ops", headers=LOGIN).text

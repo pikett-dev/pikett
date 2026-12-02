@@ -219,10 +219,10 @@ class RebootQuestions(CheckBase):
                 session.add(
                     RebootRequest(host=report.host, reason=reason, requested_at=now, status="asked", token=token)
                 )
-        # Only this server's message: a slow Slack must not hold up a report with the retries of all the others.
-        await self.periodic(now, sync_host=report.host)
+        # Only this server's question: a slow Slack must not hold up a report with the retries of all the others.
+        await self.periodic(now, only_host=report.host)
 
-    async def periodic(self, now: datetime, *, sync_host: str | None = None) -> None:
+    async def periodic(self, now: datetime, *, only_host: str | None = None) -> None:
         """Let old questions and missed approvals expire, retire the questions of servers that now reboot themselves,
         bring posted messages up to date, and post waiting questions in the daytime (again after a Slack failure)."""
         async with self._sessions() as session:
@@ -234,7 +234,7 @@ class RebootQuestions(CheckBase):
                     if row is not None and row.status in OPEN and (status := self._closes_as(row, now)):
                         row.status = status
                         row.retired_for_self_reboot = status == "obsolete"
-        await self._sync(now, sync_host)
+        await self._sync(now, only_host)
         if ASK_FROM <= now.astimezone(self._locale.tz).time() < ASK_UNTIL:
             async with self._sessions() as session:
                 waiting = await session.scalars(
@@ -242,6 +242,7 @@ class RebootQuestions(CheckBase):
                         RebootRequest.status == "asked",
                         RebootRequest.slack_ts.is_(None),
                         or_(RebootRequest.next_post_at.is_(None), RebootRequest.next_post_at <= self._clock()),
+                        *([RebootRequest.host == only_host] if only_host else []),
                     )
                 )
             for request_id in waiting.all():
@@ -278,6 +279,8 @@ class RebootQuestions(CheckBase):
         old state back over a newer one. A failure leaves `slack_state` as it was: the next periodic step tries
         again."""
         try:
+            if not await self._mark_stale(request_id):
+                return
             async with self._sessions() as session, session.begin():
                 request = await session.get(RebootRequest, request_id, with_for_update=True)
                 if request is None or request.slack_channel is None or request.slack_ts is None:
@@ -290,6 +293,19 @@ class RebootQuestions(CheckBase):
                 request.slack_state = state
         except Exception:
             log.exception("updating the reboot question %s failed", request_id)
+
+    async def _mark_stale(self, request_id: int) -> bool:
+        """Forget what the message shows before changing it, committed on its own: Slack may apply an edit although
+        the call fails, and a request that then returns to its earlier state still has to be sent. False when the
+        message is current."""
+        async with self._sessions() as session, session.begin():
+            request = await session.get(RebootRequest, request_id, with_for_update=True)
+            if request is None or request.slack_ts is None:
+                return False
+            if request.slack_state == _fingerprint(*question(self._locale, request, self.rules)):
+                return False
+            request.slack_state = None
+        return True
 
     async def _post(self, request_id: int) -> None:
         # The row stays locked while Slack answers, so a report and the periodic step cannot both post it. A failure

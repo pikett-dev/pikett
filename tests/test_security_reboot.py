@@ -1,16 +1,20 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select, text
 
+from app.config import Settings
 from app.db import migrate
 from app.models import RebootRequest
 from app.notify.slack import ButtonActions
 from app.security.reboot import GRACE, RebootQuestions, RebootRules, next_window
 from app.security.service import SecurityService
 from app.security.signals import Signals
+from app.security.wiring import reboot_rules
+from runner.catalog import load_catalog
 from tests.conftest import run_script
 from tests.fakes import EN, TZ
 from tests.security_helpers import report
@@ -630,3 +634,40 @@ async def test_package_names_cannot_add_slack_markup(reboots, chat, clock):
     await patches(reboots, clock, packages=["<!channel>"])
 
     assert "<!channel>" not in str(chat.messages) and "&lt;!channel&gt;" in chat.messages[0][0]
+
+
+async def test_an_edit_slack_applied_although_it_failed_is_corrected(reboots, chat, clock, monkeypatch):
+    await patches(reboots, clock, packages=["libc6"])
+    send = chat.update_message
+
+    async def applied_but_timed_out(*args):
+        await send(*args)
+        raise TimeoutError
+
+    monkeypatch.setattr(chat, "update_message", applied_but_timed_out)
+    await patches(reboots, clock, packages=["openssl"])
+    monkeypatch.undo()
+
+    await patches(reboots, clock, packages=["libc6"])  # back to what was recorded before the lost answer
+
+    assert "libc6" in chat.messages[0][0]
+
+
+async def test_a_report_posts_only_the_question_of_its_own_server(reboots, sessions, chat, clock):
+    chat.fail_next_post = True
+    await patches(reboots, clock)
+    clock.advance(timedelta(hours=1))
+
+    await patches(reboots, clock, host="app-9")
+
+    assert ["app-9" in text for text, _ in chat.messages] == [True]
+
+
+@pytest.mark.parametrize(("hosts", "reachable"), [(("*",), {HOST}), (("app-2",), set())])
+def test_a_server_the_reboot_runbook_leaves_out_cannot_be_approved(hosts, reachable):
+    shipped = load_catalog()
+    book = replace(shipped.runbooks["reboot_scheduled"], hosts=hosts)
+    catalog = replace(shipped, runbooks={**shipped.runbooks, "reboot_scheduled": book})
+    settings = Settings(runner_tokens={HOST: "r" * 40}, runner_signing_key="made-up")  # noqa: S106
+
+    assert reboot_rules(settings, catalog).runners == reachable
