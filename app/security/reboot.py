@@ -143,6 +143,8 @@ def question(locale: Locale, request: RebootRequest, rules: RebootRules) -> tupl
         text = locale.t("security.reboot.slot_passed", head=head)
     elif request.status == "expired":
         text = locale.t("security.reboot.expired", head=head)
+    elif request.status == "obsolete" and request.host in rules.self_rebooting:
+        text = locale.t("security.reboot.self", head=head, own=SELF_REBOOT_AT.strftime("%H:%M"))
     elif request.status == "obsolete":
         text = locale.t("security.reboot.obsolete", head=head)
     else:
@@ -199,16 +201,16 @@ class RebootQuestions(CheckBase):
         await self.periodic(now)
 
     async def periodic(self, now: datetime) -> None:
-        """Let old questions and missed approvals expire, bring posted messages up to date, and post waiting questions
-        in the daytime (again after a Slack failure)."""
+        """Let old questions and missed approvals expire, retire the questions of servers that now reboot themselves,
+        bring posted messages up to date, and post waiting questions in the daytime (again after a Slack failure)."""
         async with self._sessions() as session:
             rows = (await session.scalars(select(RebootRequest).where(RebootRequest.status.in_(OPEN)))).all()
         for request in rows:
-            if lapsed(request, now):
+            if self._closes_as(request, now):
                 async with self._sessions() as session, session.begin():
                     row = await session.get(RebootRequest, request.id, with_for_update=True)
-                    if row is not None and row.status in OPEN and lapsed(row, now):
-                        row.status = "expired"
+                    if row is not None and row.status in OPEN and (status := self._closes_as(row, now)):
+                        row.status = status
         await self._sync(now)
         if ASK_FROM <= now.astimezone(self._locale.tz).time() < ASK_UNTIL:
             async with self._sessions() as session:
@@ -217,6 +219,12 @@ class RebootQuestions(CheckBase):
                 )
             for request_id in waiting.all():
                 await self._post(request_id)
+
+    def _closes_as(self, request: RebootRequest, now: datetime) -> str | None:
+        """The status an open request has to move to, if any. An approval stays: a person decided it."""
+        if request.status == "asked" and request.host in self.rules.self_rebooting:
+            return "obsolete"
+        return "expired" if lapsed(request, now) else None
 
     async def _sync(self, now: datetime) -> None:
         """Update every message that no longer shows its request: a change of state or packages, or an update that

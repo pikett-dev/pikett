@@ -349,6 +349,11 @@ def test_the_other_states_are_said_without_a_button(client, values, text) -> Non
 def test_a_server_that_reboots_itself_cannot_be_approved_even_with_an_open_question(database_url, sessions) -> None:
     app = make(database_url, runner_tokens=RUNNERS, runner_signing_key=SIGNING_KEY, self_rebooting_hosts=[HOST])
     with TestClient(app) as client:
+
+        async def idle(now):  # before the periodic step has retired the question
+            pass
+
+        client.app.state.button_actions.reboots.periodic = idle
         reboot_pending(client)
         row = ask(client)
 

@@ -542,3 +542,41 @@ async def test_a_failing_post_is_tried_again_after_growing_pauses(reboots, sessi
     assert delivered not in orphans
     for orphan in orphans:
         assert await reboots.approve(orphan, "U_ALICE") == EN.t("errors.approval_unknown")
+
+
+@pytest.fixture
+def now_self_rebooting(sessions, chat, clock):
+    """The service after the server was added to `self_rebooting_hosts`."""
+    rules = RebootRules(runners=RULES.runners, self_rebooting=frozenset({HOST}))
+    return RebootQuestions(sessions, chat, clock, rules=rules, locale=EN)
+
+
+async def test_the_question_of_a_newly_self_rebooting_server_is_retired(
+    reboots, now_self_rebooting, sessions, chat, clock
+):
+    await patches(reboots, clock)
+    value = button_value(chat)
+    reason = EN.t("errors.reboot_self", own="05:00")
+    assert await now_self_rebooting.approve(value, "U_ALICE") == reason  # before the periodic step ran
+
+    chat.fail_update = True
+    await now_self_rebooting.periodic(clock.now)
+    chat.fail_update = False
+    await now_self_rebooting.periodic(clock.now)
+
+    assert (await requests(sessions))[0].status == "obsolete"
+    [(text, blocks)] = chat.messages
+    assert "reboots itself on Sunday at 05:00" in text and len(blocks) == 1
+    assert await now_self_rebooting.approve(value, "U_ALICE") == reason
+
+
+async def test_an_approval_of_a_newly_self_rebooting_server_stays(
+    reboots, now_self_rebooting, buttons, sessions, chat, clock
+):
+    await patches(reboots, clock)
+    await buttons.handle_reboot("U_ALICE", button_value(chat))
+
+    await now_self_rebooting.periodic(clock.now)
+
+    assert (await requests(sessions))[0].status == "approved"
+    assert "Approved by <@U_ALICE>" in chat.messages[0][0]
