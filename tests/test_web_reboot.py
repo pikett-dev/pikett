@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.i18n import Locale
-from app.models import HostReport, RebootRequest, RunnerHeartbeat
+from app.models import ActionJob, HostReport, RebootRequest, RunnerHeartbeat
 from app.security.reboot import GRACE, RebootRules, window_text
 from tests.fakes import EN
 from tests.test_web_actions import LOGIN, ORIGIN, add, fetch, make, query, token_of
@@ -382,3 +382,56 @@ def test_the_overview_lists_an_open_question_and_counts_it_until_it_is_approved(
     assert "/reboot/" not in reader
     press(client, row, token_of(confirm(client, row).text))
     assert EN.t("web.reboot.attention", host=HOST) not in client.get("/ops", headers=LOGIN).text
+
+
+def reboot_job(client, row: RebootRequest, status: str, **values) -> ActionJob:
+    now = datetime.now(UTC)
+    fields = {
+        "action_id": f"job-{row.id}",
+        "runbook": "reboot_scheduled",
+        "params": {"reboot_request": row.id},
+        "host": row.host,
+        "status": status,
+        "requested_by": "system",
+        "created_at": now,
+        "expires_at": now - timedelta(minutes=1),
+        "reboot_request_id": row.id,
+        "summary": "output of the runner",
+    }
+    return add(client, ActionJob(**{**fields, **values}))
+
+
+def approved(client) -> RebootRequest:
+    return ask(client, status="approved", approved_by="U_BOB", approved_at=datetime.now(UTC))
+
+
+def reboot_line(page: str) -> str:
+    return page.split(f"<dt>{EN.t('web.server.reboot')}</dt>")[1].split("</dd>")[0]
+
+
+@pytest.mark.parametrize("status", ["failed", "rejected", "expired"])
+def test_the_server_page_says_that_the_reboot_job_did_not_work(client, status) -> None:
+    reboot_pending(client)
+    row = approved(client)
+    finished = None if status == "expired" else datetime.now(UTC)
+    job = reboot_job(client, row, status, finished_at=finished)
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    at = LOCALE.date_time(job.finished_at or job.expires_at)
+    assert LOCALE.t(f"web.reboot.job_{status}", at=at) in page
+    assert f'href="/ops/actions/{job.id}"' in page
+    assert EN.t("web.server.reboot_approved") not in page
+    assert "output of the runner" not in reboot_line(page)  # the runbook list below shows it, as for every job
+    assert 'name="token"' not in confirm(client, row).text
+
+
+@pytest.mark.parametrize("status", ["approved", "delivered", "running"])
+def test_a_reboot_job_on_its_way_leaves_the_approval_as_shown(client, status) -> None:
+    reboot_pending(client)
+    reboot_job(client, approved(client), status)
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    assert EN.t("web.server.reboot_approved") in page
+    assert EN.t("web.reboot.job_link") not in page

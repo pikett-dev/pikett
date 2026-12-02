@@ -232,6 +232,27 @@ async def test_the_reboot_job_marks_the_request_done_and_is_executed_once(sessio
     assert len(await all_jobs(sessions)) == 1  # a done request is not approved any more
 
 
+@pytest.mark.parametrize("meanwhile", ["approved", "expired", "obsolete"])
+async def test_a_success_that_arrives_late_still_marks_the_reboot_done(
+    sessions, jobs, reboots, clock, meanwhile
+) -> None:
+    request_id = await approve_reboot(sessions, START)
+    await RebootJobs(reboots, jobs, clock).tick()
+    action_id = (await jobs.claim(HOST))["job"]["action_id"]
+    await jobs.started(HOST, action_id)
+    clock.advance(timedelta(minutes=46))
+    await jobs.expire()  # counted as lost
+    async with sessions() as session, session.begin():
+        (await session.get(RebootRequest, request_id)).status = meanwhile  # the window passed, or a report came first
+    clock.advance(timedelta(hours=3))
+
+    await jobs.finished(HOST, action_id, "succeeded", "the server restarted")
+
+    async with sessions() as session:
+        request = await session.get(RebootRequest, request_id)
+    assert (request.status, request.done_at) == ("done", clock())
+
+
 async def test_a_server_without_a_runner_gets_no_reboot_job(sessions, jobs, reboots, clock) -> None:
     async with sessions() as session, session.begin():
         session.add(

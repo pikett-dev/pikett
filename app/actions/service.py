@@ -286,7 +286,8 @@ class ActionService:
                 self._start_verification(job, now)
             if status == "succeeded" and job.reboot_request_id is not None:
                 request = await session.get(RebootRequest, job.reboot_request_id, with_for_update=True)
-                if request is not None and request.status == "approved":
+                # Also when the window passed in the meantime: a success that arrives late still happened.
+                if request is not None and request.approved_at is not None and request.status != "done":
                     request.status, request.done_at = "done", now
         await self._touch(host)
         await self._close_window(action_id)
