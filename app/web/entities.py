@@ -8,16 +8,18 @@ what the collector and the runner reported, the service page error rate, p95 and
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.incidents.silences import SilenceService
 from app.models import ActionJob, Incident, Silence
-from app.web import server_facts, service_facts
+from app.web import reboots, server_facts, service_facts
 from app.web.activity import people_names
+from app.web.identity import access
 from app.web.incident_list import HOST_LABELS, SERVICE_LABELS, IncidentRow, to_row
 from app.web.templating import render
 
@@ -38,7 +40,7 @@ def _matches(entity: Entity, window: Silence) -> bool:
     return any(window.matchers.get(label) == entity.name for label in entity.labels)
 
 
-async def _page(request: Request, entity: Entity) -> HTMLResponse:
+async def _page(request: Request, entity: Entity, approved: int | None = None) -> HTMLResponse:
     sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
     now = datetime.now(UTC)
     since = now - timedelta(days=DAYS)
@@ -70,13 +72,16 @@ async def _page(request: Request, entity: Entity) -> HTMLResponse:
     tz = request.app.state.locale.tz
     days_with_incident = {moment.astimezone(tz).date() for moment in (*started, *(i.started_at for i in open_rows))}
     today = now.astimezone(tz).date()
-    facts = resources = service = None
+    facts = resources = service = reboot = None
+    notice = ""
     metrics = getattr(request.app.state, "metrics", None)
     if entity.kind == "server":
         async with sessions() as session:
             facts, resources = await asyncio.gather(
                 server_facts.load(session, entity.name, tz), server_facts.resources(metrics, entity.name, now)
             )
+            reboot = await reboots.latest(request, session, entity.name, now)
+            notice = await reboots.approved_notice(request, session, approved, entity.name)
     else:
         service = await service_facts.load(metrics, getattr(request.app.state, "deploys", None), entity.name, now)
     strip = [
@@ -90,6 +95,12 @@ async def _page(request: Request, entity: Entity) -> HTMLResponse:
         "recent": [to_row(i, now) for i in past],
         "more": max(total - RECENT, 0),
         "facts": facts,
+        "reboot": reboot,
+        "reboot_access": access(request),
+        "self_reboot": reboots.self_text(request.app.state.locale)
+        if entity.name in request.app.state.settings.self_rebooting_hosts
+        else "",
+        "notice": notice,
         "resources": resources,
         "service": service,
         "muted": muted,
@@ -104,8 +115,10 @@ async def _page(request: Request, entity: Entity) -> HTMLResponse:
 
 
 @router.get("/servers/{name:path}", response_class=HTMLResponse)
-async def server_page(name: str, request: Request) -> HTMLResponse:
-    return await _page(request, Entity("server", name[:MAX_NAME], HOST_LABELS))
+async def server_page(
+    name: str, request: Request, approved: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None
+) -> HTMLResponse:
+    return await _page(request, Entity("server", name[:MAX_NAME], HOST_LABELS), approved)
 
 
 @router.get("/services/{name:path}", response_class=HTMLResponse)

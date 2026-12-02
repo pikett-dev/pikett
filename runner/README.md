@@ -22,7 +22,7 @@ A parameter that is not in the schema, is missing or does not fit is rejected. A
 | `redeploy_previous` | deploy the commit of the last successful deployment before the current one, through Coolify. The ops service fixes the current and target commit when it proposes the job (parameters `current` and `commit`, shown in the approval); the runner looks them up again and refuses if they changed | high | any server whose `RUNNER_APPLICATIONS` list has the application |
 | `image_prune` | `docker image prune --all --force --filter until=168h` | low | all |
 | `apt_security` | `unattended-upgrade` now (security archives only, per the patch configuration) | medium | all |
-| `reboot_scheduled` | reboot; the ops service creates it only from an approval in Slack (`reboot_request`) | high | all |
+| `reboot_scheduled` | reboot; the ops service creates it only from the approval of a reboot question, in Slack or on the web pages (`reboot_request`) | high | all |
 
 The runner never takes a command from a job. It has fixed argument lists per runbook in its code (no shell); parameters only enter a Coolify URL as validated values.
 

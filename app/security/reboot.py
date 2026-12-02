@@ -37,6 +37,7 @@ ASK_FROM, ASK_UNTIL = time(8, 0), time(21, 0)
 # An approval is good for its own window only: a runner that was down must not reboot on Tuesday afternoon.
 GRACE = timedelta(hours=2)
 OPEN = ("asked", "approved")
+REASON_LIMIT = 200  # characters of the package list a request keeps
 
 
 def next_window(now: datetime, tz: tzinfo, at: time = REBOOT_AT) -> datetime:
@@ -47,7 +48,7 @@ def next_window(now: datetime, tz: tzinfo, at: time = REBOOT_AT) -> datetime:
     return candidate if candidate > local else candidate + timedelta(days=7)
 
 
-def _when(locale: Locale, moment: datetime) -> str:
+def window_text(locale: Locale, moment: datetime) -> str:
     at = locale.day_time(moment)
     if moment.astimezone(locale.tz).weekday() == REBOOT_WEEKDAY:
         return locale.t("security.reboot.sunday", at=at)
@@ -61,7 +62,7 @@ def question(locale: Locale, request: RebootRequest) -> tuple[str, list[dict[str
         head += f" ({request.reason})"
     if request.status == "asked":
         assert request.scheduled_for is not None  # noqa: S101 (posted rows)
-        when = _when(locale, request.scheduled_for)
+        when = window_text(locale, request.scheduled_for)
         text = locale.t("security.reboot.asked", head=head, when=when)
         button = {
             "type": "button",
@@ -90,7 +91,7 @@ def question(locale: Locale, request: RebootRequest) -> tuple[str, list[dict[str
             head=head,
             id=request.approved_by,
             at=locale.clock(request.approved_at),
-            when=_when(locale, request.scheduled_for),
+            when=window_text(locale, request.scheduled_for),
         )
     elif request.status == "expired" and request.approved_at is not None:
         text = locale.t("security.reboot.slot_passed", head=head)
@@ -125,7 +126,7 @@ class RebootQuestions(CheckBase):
             return
         now = self._clock()
         needed = bool(report.data.get("reboot_required"))
-        reason = ", ".join(str(p) for p in report.data.get("reboot_packages") or [])[:200]
+        reason = ", ".join(str(p) for p in report.data.get("reboot_packages") or [])[:REASON_LIMIT]
         stale: int | None = None  # its Slack message is updated after the commit
         packages: str | None = None
         async with self._sessions() as session, session.begin():
@@ -219,15 +220,16 @@ class RebootQuestions(CheckBase):
         request_id, _, token = value.partition(":")
         if not request_id.isdigit():
             return self._locale.t("errors.approval_unknown")
-        now = self._clock()
         async with self._sessions() as session, session.begin():
             request = await session.get(RebootRequest, int(request_id), with_for_update=True)
+            now = self._clock()  # after the lock: waiting for it must not stretch the window
             # A row without a message has no button anybody should be able to press, and no window to approve.
             if request is None or request.slack_ts is None or not hmac.compare_digest(request.token, token):
                 return self._locale.t("errors.approval_unknown")
             if request.status == "approved":
                 return self._locale.t("errors.reboot_approved")
-            if request.status != "asked" or self._expired(request, now):
+            # A server added to the self-rebooting ones while its question was open restarts on its own.
+            if request.status != "asked" or self._expired(request, now) or request.host in self._self_rebooting:
                 return self._locale.t("errors.reboot_expired")
             request.status = "approved"
             request.approved_by, request.approved_at = user_id, now
@@ -257,7 +259,7 @@ class RebootQuestions(CheckBase):
                     "security.reboot.line",
                     host=request.host,
                     id=request.approved_by,
-                    when=_when(self._locale, request.scheduled_for),
+                    when=window_text(self._locale, request.scheduled_for),
                 )
             )
         return lines

@@ -4,6 +4,7 @@
 {% block title %}{{ t('web.overview.title') }} · {{ BRAND }}{% endblock %}
 {% block head %}<meta http-equiv="refresh" content="60">{% endblock %}
 {% block content %}
+{% if notice %}<p class="notice" role="status">{{ icon('ok', 16) }} {{ notice }}</p>{% endif %}
 <section class="hero">
   <h1>{{ icon(hero_state, 34) }}<span>{{ headline }}</span></h1>
   <p>{{ lead }} {{ t('web.overview.as_of', at=now | local) }}</p>

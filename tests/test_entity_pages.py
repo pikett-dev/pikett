@@ -11,6 +11,7 @@ from app.agent.ports import Deployment
 from app.config import Settings
 from app.main import create_app
 from app.models import ActionJob, CheckState, HostReport, Incident, RebootRequest, RunnerHeartbeat
+from app.security.reboot import window_text
 from app.slo import selector
 from app.web import deploys as deploys_module
 from app.web import metric_values, server_facts, service_facts
@@ -165,7 +166,7 @@ def test_the_server_page_shows_what_the_collector_the_runner_and_the_metrics_rep
     assert EN.t("web.server.patch_errors", n=1) in page
     assert EN.t("web.server.restart_pending", services="docker.service") in page
     assert EN.t("web.server.reboot_needed") in page and "linux-image-generic" in page
-    assert EN.t("web.server.reboot_planned", at=EN.date_time(AT + timedelta(days=1))) in page
+    assert EN.t("web.reboot.slot_passed", when=window_text(EN, AT + timedelta(days=1))) in page  # a window long past
     assert EN.t("web.server.images_count", total=2, outdated=1) in page
     assert "<code>nginx:1.27</code>" in page and "<code>postgres:18</code>" not in page
     assert EN.t("web.server.lynis", score=71, warnings=2) in page

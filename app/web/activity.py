@@ -3,9 +3,10 @@
 import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException, Path, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,6 +23,7 @@ from app.security import overview as checks_overview
 from app.security.names import CHECK_KEYS, GROUPS, OTHER_GROUP
 from app.security.overview import CheckRow
 from app.security.service import SecurityService
+from app.web import reboots
 from app.web.templating import render
 
 log = logging.getLogger(__name__)
@@ -103,7 +105,7 @@ def _grouped(locale: Locale, rows: list[CheckRow]) -> list[tuple[str, list[tuple
 
 
 @router.get("", response_class=HTMLResponse)
-async def overview(request: Request) -> HTMLResponse:
+async def overview(request: Request, approved: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None) -> HTMLResponse:
     locale: Locale = request.app.state.locale
     sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
     security: SecurityService | None = getattr(request.app.state, "security", None)
@@ -159,7 +161,12 @@ async def overview(request: Request) -> HTMLResponse:
             ).all()
         )
         recent = await timeline.load(locale, session, now, period="7d", limit=RECENT, people=people_names(request))
+        questions = await reboots.open_questions(request, session, now)
+        notice = await reboots.approved_notice(request, session, approved)
     items, setup = _attention(locale, rows, incidents)
+    items += [
+        Attention("warn", *reboots.attention(request, view, now), reboots.link(request, view)) for view in questions
+    ]
     running = sum(row.state not in (checks_overview.OFF, checks_overview.NEW) and not is_setup_gap(row) for row in rows)
     state, headline, lead = _hero(locale, items, running, len(setup))
     context = {
@@ -167,6 +174,7 @@ async def overview(request: Request) -> HTMLResponse:
         "headline": headline,
         "lead": lead,
         "attention": items,
+        "notice": notice,
         "setup": setup,
         "groups": _grouped(locale, rows),
         "budget": budget,

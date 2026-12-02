@@ -12,11 +12,10 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.ports import MetricSource
-from app.models import HostReport, RebootRequest, RunnerHeartbeat
+from app.models import HostReport, RunnerHeartbeat
 from app.security import hostreports, intrusion, lynis, patches
 from app.security.images import IMAGES_STATE
 from app.security.state import load_state
@@ -66,7 +65,6 @@ class Logins:
 @dataclass(frozen=True)
 class ServerFacts:
     patches: Patches | None
-    reboot_planned: datetime | None
     images: Images | None
     lynis: Lynis | None
     logins: Logins | None
@@ -127,12 +125,6 @@ def _read[T](kind: str, unreadable: list[str], parse: Callable[[], T]) -> T | No
 async def load(session: AsyncSession, host: str, tz: tzinfo) -> ServerFacts:
     reports = await hostreports.latest_of_host(session, host, (patches.KIND, lynis.KIND, intrusion.SSH))
     images = await load_state(session, IMAGES_STATE)
-    planned = await session.scalar(
-        select(RebootRequest.scheduled_for)
-        .where(RebootRequest.host == host, RebootRequest.status == "approved", RebootRequest.done_at.is_(None))
-        .order_by(RebootRequest.id.desc())
-        .limit(1)
-    )
     unreadable: list[str] = []
 
     def of_report[T](kind: str, parse: Callable[[HostReport], T]) -> T | None:
@@ -145,7 +137,6 @@ async def load(session: AsyncSession, host: str, tz: tzinfo) -> ServerFacts:
 
     return ServerFacts(
         patches=of_report(patches.KIND, lambda report: _patches(report, tz)),
-        reboot_planned=planned,
         images=_read("images", unreadable, of_images),
         lynis=of_report(lynis.KIND, _lynis),
         logins=of_report(intrusion.SSH, lambda report: _logins(host, report)),

@@ -49,7 +49,7 @@ from app.oncall_store import OnCallNames, OnCallProvider, OnCallStore
 from app.rules import VmalertRules
 from app.security.signals import Signals
 from app.security.wiring import build_security
-from app.web import entities, incident_actions, legacy, pages, setup, silences
+from app.web import entities, incident_actions, legacy, pages, reboots, setup, silences
 from app.web import oncall as oncall_page
 from app.web.curve import CurveSource
 from app.web.deploys import DeployFeed
@@ -342,6 +342,7 @@ def create_app(
     app.include_router(runner_api.router)
     app.include_router(pages.router)
     app.include_router(incident_actions.router)
+    app.include_router(reboots.router)  # before the server page, whose name matches any path
     app.include_router(entities.router)
     app.include_router(setup.router)
     app.include_router(silences.router)
