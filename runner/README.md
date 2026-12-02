@@ -59,4 +59,4 @@ The ops service reads the seed from `RUNNER_SIGNING_KEY` in its env file; the ru
 
 ## Protocol with the ops service
 
-The runner polls with `POST /api/v1/runner/poll` (Bearer token of its server). Before it runs a job it verifies it (above), stores the action id, then calls `POST /api/v1/runner/jobs/<id>/started` and runs the job **only if that call answers 2xx** (the service refuses a start after the 15 minutes; a repeated call is fine). It reports with `POST .../result` (`succeeded`, `failed`, or `rejected` for a job it refused to run).
+The runner polls with `POST /api/v1/runner/poll` (Bearer token of its server). Before it runs a job it verifies it (above), stores the action id, then calls `POST /api/v1/runner/jobs/<id>/started` and runs the job **only if that call answers 2xx** (the service refuses a start after the job has expired, 15 minutes at most, and a reboot whose approval has ended; a repeated call is fine otherwise). It reports with `POST .../result` (`succeeded`, `failed`, or `rejected` for a job it refused to run).

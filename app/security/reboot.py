@@ -68,10 +68,26 @@ def window_text(locale: Locale, moment: datetime) -> str:
     return at
 
 
+def window_end(request: RebootRequest) -> datetime:
+    """The end of the window of a request that names one."""
+    assert request.scheduled_for is not None  # noqa: S101 (the callers check for a window first)
+    return request.scheduled_for + GRACE
+
+
+def not_runnable(request: RebootRequest | None, now: datetime) -> str | None:
+    """Why the job of this approval may not go on, for the audit log: a newer report withdrew the approval, or its
+    window has ended. None while it may."""
+    if request is None or request.status != "approved":
+        return f"the reboot request is {request.status if request else 'gone'}"
+    if request.scheduled_for is None:  # nothing writes such an approval; without a window nothing may run
+        return "the approval names no window"
+    return "the window of the approval has ended" if now >= window_end(request) else None
+
+
 def lapsed(request: RebootRequest, now: datetime) -> bool:
     """Whether an open question or approval has run out."""
     if request.status == "approved":
-        return request.scheduled_for is not None and now > request.scheduled_for + GRACE
+        return request.scheduled_for is not None and now > window_end(request)
     return request.expires_at is not None and now >= request.expires_at
 
 

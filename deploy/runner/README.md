@@ -6,7 +6,7 @@ The runner executes, on one server, the runbook actions that the ops service has
 
 - It runs nothing that is not signed, meant for this server, in the catalog, with valid parameters and still valid in time. Every rejection is reported to the ops service with its reason.
 - It never runs an action ID twice. The ID is written (with `fsync`) to `/var/lib/ops-runner/seen/` before the start, so a restart or a duplicate delivery repeats nothing.
-- It starts a job only after the ops service has confirmed the start with a 2xx (after 15 minutes the service answers 409).
+- It starts a job only after the ops service has confirmed the start with a 2xx (after 15 minutes at most, or when the approval of a reboot has ended, the service answers 409).
 - It never takes a command from a job. Runbooks have fixed argument lists and no shell.
 
 ## Permissions

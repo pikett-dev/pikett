@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+No settings or schema changes. The runners stay as they are: the shorter validity is part of the signed job.
+
+- **Fix: a reboot cannot start after its window.** A job created shortly before the end of the window stayed valid for 15 minutes. It now runs out with the window, and a job whose request is no longer approved (a newer report needs no reboot) is not delivered or started, also not when the runner repeats a start whose answer it lost.
+
 ## 0.9.0 - 2026-12-02
 
 Schema change: migration `022_reboot_message.sql` (four columns on `reboot_request`; the way back is in `app/migrations/down/`, run by hand). No new settings. Take a database backup, then deploy the release; the runners and collectors stay as they are. Open reboot questions are updated once after the upgrade; on a server without a runner token, without `RUNNER_SIGNING_KEY` or left out of the `reboot_scheduled` runbook of your own catalog that removes the button.
