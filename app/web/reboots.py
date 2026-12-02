@@ -11,12 +11,12 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.actions.watch import SILENT_AFTER
 from app.i18n import Locale
-from app.models import ActionJob, RebootRequest, RunnerHeartbeat
+from app.models import ActionAudit, ActionJob, RebootRequest, RunnerHeartbeat
 from app.notify.base import LOG_CHANNEL
 from app.notify.slack import LogNotifier
 from app.security.reboot import ASK_FROM, ASK_UNTIL, REASON_LIMIT, SELF_REBOOT_AT, RebootRules, window_text
@@ -119,7 +119,12 @@ async def _with_failed_job(request: Request, session: AsyncSession, view: Reboot
     if job is None:
         return view
     locale: Locale = request.app.state.locale
-    text = locale.t(f"web.reboot.job_{job.status}", at=locale.date_time(job.finished_at or job.expires_at))
+    ended = job.finished_at
+    if ended is None:  # an expired job has no end of its own, and can be retired before `expires_at`
+        ended = await session.scalar(
+            select(func.max(ActionAudit.at)).where(ActionAudit.job_id == job.id, ActionAudit.event == "expired")
+        )
+    text = locale.t(f"web.reboot.job_{job.status}", at=locale.date_time(ended or job.expires_at))
     return replace(view, kind="job_failed", text=text, job_path=f"/ops/actions/{job.id}")
 
 

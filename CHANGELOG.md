@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
-Schema change: migration `022_reboot_message.sql` (three columns on `reboot_request`; the way back is in `app/migrations/down/`, run by hand). No new settings. Open reboot questions are updated once after the upgrade; on a server without a runner token or without `RUNNER_SIGNING_KEY` that removes the button.
+Schema change: migration `022_reboot_message.sql` (four columns on `reboot_request`; the way back is in `app/migrations/down/`, run by hand). No new settings. Open reboot questions are updated once after the upgrade; on a server without a runner token or without `RUNNER_SIGNING_KEY` that removes the button.
 
 - **Reboot messages stay true.** A failed update of a reboot question in Slack is tried again until the message shows the current state, and a failing post is repeated after 15 minutes, 1 hour, 4 hours and then daily instead of every few minutes.
 - **Change: no reboot button where nothing can reboot.** A server without a runner token or signing key is asked without a button, and Slack refuses an older one, as the web pages already did. The question of a server newly listed in `SELF_REBOOTING_HOSTS` is retired.

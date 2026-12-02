@@ -18,12 +18,13 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.i18n import Locale
 from app.models import HostReport, RebootRequest
 from app.notify.base import LOG_CHANNEL, ChatNotifier
+from app.notify.blocks import escape
 from app.security.base import CheckBase
 
 log = logging.getLogger(__name__)
@@ -41,8 +42,8 @@ ASK_FROM, ASK_UNTIL = time(8, 0), time(21, 0)
 GRACE = timedelta(hours=2)
 OPEN = ("asked", "approved")
 REASON_LIMIT = 200  # characters of the package list a request keeps
-# How long after the question was asked the message of a finished request is still brought up to date; a deleted
-# message or channel must not be retried forever. Open requests have no such limit.
+# How long after its window (or, never posted, after its report) the message of a finished request is still brought up
+# to date; a deleted message or channel must not be retried forever. Open requests have no such limit.
 REFRESH_FOR = timedelta(days=14)
 UPGRADED = "before-022"  # `slack_state` of requests that were finished before the column existed: left alone
 # The pauses after a posting attempt, the last one repeating. Slack may have taken a message although the call failed,
@@ -101,9 +102,9 @@ class RebootRules:
 
 def question(locale: Locale, request: RebootRequest, rules: RebootRules) -> tuple[str, list[dict[str, Any]]]:
     """The Slack message for the request in its current state."""
-    head = locale.t("security.reboot.head", host=request.host)
+    head = locale.t("security.reboot.head", host=escape(request.host))
     if request.reason:
-        head += f" ({request.reason})"
+        head += f" ({escape(request.reason)})"  # package names come from the report of the server
     if request.status == "asked" and request.host not in rules.runners:
         text = locale.t("security.reboot.no_runner", head=head)
     elif request.status == "asked":
@@ -143,7 +144,7 @@ def question(locale: Locale, request: RebootRequest, rules: RebootRules) -> tupl
         text = locale.t("security.reboot.slot_passed", head=head)
     elif request.status == "expired":
         text = locale.t("security.reboot.expired", head=head)
-    elif request.status == "obsolete" and request.host in rules.self_rebooting:
+    elif request.status == "obsolete" and request.retired_for_self_reboot:
         text = locale.t("security.reboot.self", head=head, own=SELF_REBOOT_AT.strftime("%H:%M"))
     elif request.status == "obsolete":
         text = locale.t("security.reboot.obsolete", head=head)
@@ -198,9 +199,13 @@ class RebootQuestions(CheckBase):
                 session.add(
                     RebootRequest(host=report.host, reason=reason, requested_at=now, status="asked", token=token)
                 )
-        await self.periodic(now)
+        # Only this server's message: a slow Slack must not hold up a report with the retries of all the others.
+        await self._step(now, sync_host=report.host)
 
     async def periodic(self, now: datetime) -> None:
+        await self._step(now)
+
+    async def _step(self, now: datetime, *, sync_host: str | None = None) -> None:
         """Let old questions and missed approvals expire, retire the questions of servers that now reboot themselves,
         bring posted messages up to date, and post waiting questions in the daytime (again after a Slack failure)."""
         async with self._sessions() as session:
@@ -211,7 +216,8 @@ class RebootQuestions(CheckBase):
                     row = await session.get(RebootRequest, request.id, with_for_update=True)
                     if row is not None and row.status in OPEN and (status := self._closes_as(row, now)):
                         row.status = status
-        await self._sync(now)
+                        row.retired_for_self_reboot = status == "obsolete"
+        await self._sync(now, sync_host)
         if ASK_FROM <= now.astimezone(self._locale.tz).time() < ASK_UNTIL:
             async with self._sessions() as session:
                 waiting = await session.scalars(
@@ -226,11 +232,12 @@ class RebootQuestions(CheckBase):
             return "obsolete"
         return "expired" if lapsed(request, now) else None
 
-    async def _sync(self, now: datetime) -> None:
+    async def _sync(self, now: datetime, host: str | None) -> None:
         """Update every message that no longer shows its request: a change of state or packages, or an update that
         failed before."""
         recent = and_(
-            RebootRequest.requested_at > now - REFRESH_FOR, RebootRequest.slack_state.is_distinct_from(UPGRADED)
+            func.coalesce(RebootRequest.scheduled_for, RebootRequest.requested_at) > now - REFRESH_FOR,
+            RebootRequest.slack_state.is_distinct_from(UPGRADED),
         )
         async with self._sessions() as session:
             rows = await session.scalars(
@@ -238,6 +245,7 @@ class RebootQuestions(CheckBase):
                     RebootRequest.slack_ts.is_not(None),
                     RebootRequest.slack_channel != LOG_CHANNEL,
                     or_(RebootRequest.status.in_(OPEN), recent),
+                    *([RebootRequest.host == host] if host else []),
                 )
             )
         for request in rows.all():

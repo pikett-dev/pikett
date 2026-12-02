@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.i18n import Locale
-from app.models import ActionJob, HostReport, RebootRequest, RunnerHeartbeat
+from app.models import ActionAudit, ActionJob, HostReport, RebootRequest, RunnerHeartbeat
 from app.security.reboot import GRACE, RebootRules, window_text
 from tests.fakes import EN
 from tests.test_web_actions import LOGIN, ORIGIN, add, fetch, make, query, token_of
@@ -435,3 +435,42 @@ def test_a_reboot_job_on_its_way_leaves_the_approval_as_shown(client, status) ->
 
     assert EN.t("web.server.reboot_approved") in page
     assert EN.t("web.reboot.job_link") not in page
+
+
+def report_says(client, required: bool) -> None:
+    now = datetime.now(UTC) + timedelta(seconds=1)
+    data = {"reboot_required": required, "reboot_packages": []}
+    add(client, HostReport(host=HOST, kind="patches", collected_at=now, received_at=now, data=data))
+
+
+def test_a_newer_report_that_asks_for_nothing_ends_the_warning_of_a_failed_job(client) -> None:
+    row = ask(client, status="expired", approved_by="U_BOB", approved_at=datetime.now(UTC))
+    reboot_job(client, row, "failed", finished_at=datetime.now(UTC))
+    report_says(client, required=False)  # rebooted by hand
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    assert EN.t("web.server.reboot_none") in reboot_line(page)
+    assert EN.t("web.reboot.job_link") not in page
+
+
+def test_a_failed_job_is_shown_on_a_server_that_now_reboots_itself(database_url, sessions) -> None:
+    app = make(database_url, runner_tokens=RUNNERS, runner_signing_key=SIGNING_KEY, self_rebooting_hosts=[HOST])
+    with TestClient(app) as client:
+        reboot_pending(client)
+        reboot_job(client, approved(client), "failed", finished_at=datetime.now(UTC))
+
+        page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+        assert EN.t("web.reboot.job_link") in reboot_line(page)
+
+
+def test_a_job_retired_early_is_not_dated_in_the_future(client) -> None:
+    reboot_pending(client)
+    now = datetime.now(UTC)
+    job = reboot_job(client, approved(client), "expired", expires_at=now + timedelta(days=2))
+    add(client, ActionAudit(job_id=job.id, at=now, event="expired", actor="system"))
+
+    page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+    assert LOCALE.t("web.reboot.job_expired", at=LOCALE.date_time(now)) in page

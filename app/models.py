@@ -280,6 +280,7 @@ class RebootRequest(Base):
     slack_state: Mapped[str | None] = mapped_column(Text)
     post_attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_post_at: Mapped[datetime | None] = _ts()
+    retired_for_self_reboot: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ActionJob(Base):

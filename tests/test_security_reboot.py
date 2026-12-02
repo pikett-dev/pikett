@@ -211,7 +211,7 @@ async def test_a_current_message_is_not_sent_again(reboots, buttons, chat, clock
     assert len(sent) == 1
 
 
-@pytest.mark.parametrize(("age", "tried"), [(timedelta(days=13), 1), (timedelta(days=15), 0)])
+@pytest.mark.parametrize(("age", "tried"), [(timedelta(days=14), 1), (timedelta(days=15), 0)])  # window: day 1
 async def test_a_finished_question_is_given_up_after_two_weeks(reboots, sessions, chat, clock, monkeypatch, age, tried):
     await patches(reboots, clock)
     sent = []
@@ -443,7 +443,7 @@ async def test_migration_022_goes_down_and_up_again_and_leaves_old_messages_alon
     await migrate(engine)
     columns = text(
         "SELECT count(*) FROM information_schema.columns WHERE table_name = 'reboot_request' "
-        "AND column_name IN ('slack_state', 'post_attempts', 'next_post_at')"
+        "AND column_name IN ('slack_state', 'post_attempts', 'next_post_at', 'retired_for_self_reboot')"
     )
 
     await run_script(engine, MIGRATIONS / "down" / "022_reboot_message.down.sql")
@@ -457,7 +457,7 @@ async def test_migration_022_goes_down_and_up_again_and_leaves_old_messages_alon
 
     await migrate(engine)
     async with engine.connect() as conn:
-        assert await conn.scalar(columns) == 3
+        assert await conn.scalar(columns) == 4
         marked = await conn.execute(text("SELECT host, slack_state, post_attempts FROM reboot_request ORDER BY host"))
         assert [tuple(row) for row in marked] == [
             ("app-1", None, 0),
@@ -580,3 +580,53 @@ async def test_an_approval_of_a_newly_self_rebooting_server_stays(
 
     assert (await requests(sessions))[0].status == "approved"
     assert "Approved by <@U_ALICE>" in chat.messages[0][0]
+
+
+async def test_a_question_posted_late_still_gets_its_updates(reboots, sessions, chat, clock):
+    await patches(reboots, clock)
+    async with sessions() as session, session.begin():
+        stored = await session.scalar(select(RebootRequest))
+        stored.requested_at = clock.now - timedelta(days=20)  # posting failed for weeks before it worked
+    clock.now = SUNDAY_FOUR
+
+    await reboots.periodic(clock.now)
+
+    assert "The question expired" in chat.messages[0][0]
+
+
+async def test_the_message_keeps_why_it_was_retired_when_the_setting_changes(
+    reboots, now_self_rebooting, sessions, chat, clock
+):
+    await patches(reboots, clock)
+    await now_self_rebooting.periodic(clock.now)
+
+    await reboots.periodic(clock.now)  # the server was taken off the list again
+
+    assert "reboots itself" in chat.messages[0][0]
+
+
+async def test_an_obsolete_message_does_not_turn_into_a_self_reboot(reboots, now_self_rebooting, sessions, chat, clock):
+    await patches(reboots, clock)
+    await patches(reboots, clock, needed=False)
+
+    await now_self_rebooting.periodic(clock.now)
+
+    assert "No longer needed" in chat.messages[0][0]
+
+
+async def test_a_report_retries_only_the_message_of_its_own_server(reboots, chat, clock):
+    await patches(reboots, clock)
+    chat.fail_update = True
+    await patches(reboots, clock, packages=["libc6"])
+    chat.fail_update = False
+
+    await patches(reboots, clock, host="ops-server")  # self-rebooting: nothing of its own
+    await patches(reboots, clock, host="app-9")
+
+    assert "linux-image" in chat.messages[0][0]
+
+
+async def test_package_names_cannot_add_slack_markup(reboots, chat, clock):
+    await patches(reboots, clock, packages=["<!channel>"])
+
+    assert "<!channel>" not in str(chat.messages) and "&lt;!channel&gt;" in chat.messages[0][0]
