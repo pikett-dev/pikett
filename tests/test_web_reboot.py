@@ -1,8 +1,10 @@
 """Approving a pending reboot on the web pages."""
 
 import base64
+import json
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -14,6 +16,7 @@ from app.security.reboot import GRACE, RebootRules, window_text
 from tests.fakes import EN
 from tests.test_web_actions import LOGIN, ORIGIN, add, fetch, make, query, token_of
 
+SHIPPED_CATALOG = Path(__file__).resolve().parent.parent / "runner" / "catalog.json"
 LOCALE = Locale("en", ZoneInfo("UTC"))  # the app of these tests has no TIMEZONE set
 HOST = "app-1"
 SLACK_TOKEN = "slack-button-value"  # noqa: S105 (made up)
@@ -474,3 +477,22 @@ def test_a_lapsed_question_of_a_server_without_a_runner_is_not_listed(client) ->
     ask(client, host="app-2", expires_at=datetime.now(UTC) - timedelta(seconds=1))
 
     assert EN.t("web.reboot.attention_blocked", host="app-2") not in client.get("/ops", headers=LOGIN).text
+
+
+@pytest.mark.parametrize("runbook", ["left out of its hosts", "missing"])
+def test_the_installed_catalog_decides_which_servers_get_a_button(database_url, sessions, tmp_path, runbook) -> None:
+    catalog = json.loads(SHIPPED_CATALOG.read_text())
+    if runbook == "missing":
+        del catalog["runbooks"]["reboot_scheduled"]
+    else:
+        catalog["runbooks"]["reboot_scheduled"]["hosts"] = ["app-2"]
+    custom = tmp_path / "catalog.json"
+    custom.write_text(json.dumps(catalog))
+    app = make(database_url, runner_tokens=RUNNERS, runner_signing_key=SIGNING_KEY, catalog_file=custom)
+    with TestClient(app) as client:
+        reboot_pending(client)
+        ask(client)
+
+        page = client.get(f"/servers/{HOST}", headers=LOGIN).text
+
+        assert EN.t("web.reboot.no_runner") in page and "/reboot/" not in page

@@ -13,6 +13,7 @@ Risk tier: High
 | **DEVIATION** | A late success marks an `expired` approved request done | Any approved request that is not done yet, also `obsolete` | A newer report can retire the request before a lost job reports | agent | Low: only the runner of that server can report its job |
 | **DEVIATION** | A patch report runs the periodic step | It updates and posts only the question of its own server | A slow Slack held up a report with the work for every other server | reviewer | Low: other servers wait for the next step (5 minutes) |
 | **DEVIATION** | Update a stale message, then remember it | Forget the remembered state first (own commit), then send and remember | Slack can apply an edit although the call fails; going back to the earlier state then sent nothing | reviewer | Low: one more short transaction per update |
+| **DEVIATION** | Reviews as step 9, one commit per step before it | Done as planned, but the maintainer's usual rule is a review before every commit that changes code. Steps were committed after their affected tests only; one older test failed in the first full run after step 8 | The plan did not point this out | maintainer | Medium for the history: some commits do not pass the full gate; the head is what counts |
 | **DEVIATION** | (not planned) | Server name and package names are escaped in the Slack question | Report values could add Slack markup; the gap existed before | reviewer | Low |
 
 ## Verdict
@@ -41,7 +42,9 @@ A reboot question that Slack did not update is retried until it is current, and 
 
 ## Evidence
 - `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app runner`: pass.
-- `uv run pytest`: 1818 passed with a real Postgres. After that only German wording changed; the translation and web reboot tests passed again (63).
+- `uv run pytest`: 1818 passed with a real Postgres on the last code commit of the review rounds.
+- One other full run on the same commit stopped making progress and was cancelled after 11 minutes. No database session was waiting for a lock. The next full run passed, and the reboot, web, action and Slack test files passed 8 times in a row (155 tests each). The cause and the test are not known.
+- Added afterwards: a test for the installed catalog (two cases) and the CHANGELOG wording; the web reboot tests passed again.
 - Migration 022 runs up, down, up in a test.
 - Known gaps: nothing was tried against a real Slack workspace, and the server page was checked through tests, not in a browser.
 
@@ -65,8 +68,9 @@ Changed existing tests, each because behaviour or wiring changed:
 | Second vendor | 8 | catalog rule, lost edit answer | Job start after the window: exists on `main`, changes what runs, needs its own issue. Client retry duplicates: see deviations. A worker stalled for longer than a pause between claim and send: not realistic. App Home late after a failed edit: the retry within 5 minutes publishes it. Page shows only the newest request: a newer open question is what needs attention. Way back without an explicit transaction: as the other files, and safe to run again |
 | Security reviewer | 3 notes, no vulnerability | none | Host unescaped in the daily line: comes from configuration. Lock held while Slack answers: intended, availability only. Late success by a runner: intended |
 | `/security-review` | 0 | | |
+| `/code-review` (last fix commit) | 4, no new correctness bug | upgrade notes name the catalog; app-level test for the catalog rule | Both exist before this branch: a catalog whose `reboot_scheduled` lacks the expected parameter, and a lapsed question of an unreachable server on its own page until the next step (at most 5 minutes) |
 
-The last commit (second-vendor and second `/code-review` findings) had no further review round.
+The test added after the last review round was not reviewed again.
 
 ## Learnings
 - A test that counts migrations by prefix breaks with every new one; it now names them.
