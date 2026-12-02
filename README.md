@@ -84,7 +84,7 @@ What the on-call person sees: the incident thread (the analysis quotes its evide
 - After every action the health URLs are checked; red means a P1 with the rollback hint.
 
 **Security and patches**
-- Patch window at 03:00 with security updates only (unattended-upgrades) and needrestart; failed patch or red health check afterwards is a P1. A pending kernel reboot becomes a question in Slack (asked between 08:00 and 21:00, open for approval until the Sunday 04:00 it names, in Slack or, with web actions on, on the overview and the server page; reboot then); servers in `SELF_REBOOTING_HOSTS`, normally the ops server, reboot themselves on Sunday at 05:00 instead.
+- Patch window at 03:00 with security updates only (unattended-upgrades) and needrestart; failed patch or red health check afterwards is a P1. A pending kernel reboot becomes a question in Slack (asked between 08:00 and 21:00, open for approval until the Sunday 04:00 it names, in Slack or, with web actions on, on the overview and the server page; reboot then). A server without a runner and a signing key gets the question without a button, to be rebooted by hand. Open questions are listed on the App Home tab; messages are kept up to date also after a Slack failure; servers in `SELF_REBOOTING_HOSTS`, normally the ops server, reboot themselves on Sunday at 05:00 instead.
 - Trivy scans of the running images against a central trivy-server, OSV scans of your repositories.
 - CISA KEV and EPSS: a finding that is actively exploited is a P1 immediately.
 - Image updates by registry digest (like Diun), Coolify version check.
