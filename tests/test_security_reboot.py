@@ -1,18 +1,22 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from app.db import migrate
 from app.models import RebootRequest
 from app.notify.slack import ButtonActions
 from app.security.reboot import RebootQuestions, next_window
 from app.security.service import SecurityService
 from app.security.signals import Signals
+from tests.conftest import run_script
 from tests.fakes import EN, TZ
 from tests.security_helpers import report
 
 HOST = "app-1"
+MIGRATIONS = Path(__file__).resolve().parent.parent / "app" / "migrations"
 # Saturday 2026-11-14, 09:00 Vienna: daytime, so a question goes out right away.
 SATURDAY = datetime(2026, 11, 14, 8, 0, tzinfo=UTC)
 SUNDAY_FOUR = datetime(2026, 11, 15, 3, 0, tzinfo=UTC)  # the window that follows it
@@ -327,3 +331,32 @@ async def test_the_approved_time_is_the_time_the_button_named(reboots, buttons, 
     [request] = await requests(sessions)
     assert request.scheduled_for == datetime(2026, 11, 22, 3, 0, tzinfo=UTC)
     assert "Sunday Nov 22 04:00" in chat.messages[0][0]
+
+
+async def test_migration_022_goes_down_and_up_again_and_leaves_old_messages_alone(own_database):
+    engine = own_database
+    await migrate(engine)
+    columns = text(
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'reboot_request' "
+        "AND column_name IN ('slack_state', 'post_attempts', 'next_post_at')"
+    )
+
+    await run_script(engine, MIGRATIONS / "down" / "022_reboot_message.down.sql")
+    async with engine.begin() as conn:
+        assert await conn.scalar(columns) == 0
+        for host, status in [("app-1", "asked"), ("app-2", "approved"), ("app-3", "done"), ("app-4", "obsolete")]:
+            await conn.execute(
+                text("INSERT INTO reboot_request (host, requested_at, status, token) VALUES (:h, now(), :s, 't')"),
+                {"h": host, "s": status},
+            )
+
+    await migrate(engine)
+    async with engine.connect() as conn:
+        assert await conn.scalar(columns) == 3
+        marked = await conn.execute(text("SELECT host, slack_state, post_attempts FROM reboot_request ORDER BY host"))
+        assert [tuple(row) for row in marked] == [
+            ("app-1", None, 0),
+            ("app-2", None, 0),
+            ("app-3", "before-022", 0),
+            ("app-4", "before-022", 0),
+        ]

@@ -277,6 +277,9 @@ class RebootRequest(Base):
     approved_at: Mapped[datetime | None] = _ts()
     scheduled_for: Mapped[datetime | None] = _ts()
     done_at: Mapped[datetime | None] = _ts()
+    slack_state: Mapped[str | None] = mapped_column(Text)
+    post_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_post_at: Mapped[datetime | None] = _ts()
 
 
 class ActionJob(Base):
