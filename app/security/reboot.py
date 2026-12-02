@@ -8,7 +8,9 @@ until two hours after its Sunday 04:00. Approving only records who and when; the
 is posted, and the reboot is a runbook of the ops-runner. Without an approval nothing happens.
 """
 
+import hashlib
 import hmac
+import json
 import logging
 import secrets
 from collections.abc import Callable
@@ -16,12 +18,12 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.i18n import Locale
 from app.models import HostReport, RebootRequest
-from app.notify.base import ChatNotifier
+from app.notify.base import LOG_CHANNEL, ChatNotifier
 from app.security.base import CheckBase
 
 log = logging.getLogger(__name__)
@@ -39,6 +41,10 @@ ASK_FROM, ASK_UNTIL = time(8, 0), time(21, 0)
 GRACE = timedelta(hours=2)
 OPEN = ("asked", "approved")
 REASON_LIMIT = 200  # characters of the package list a request keeps
+# How long after the question was asked the message of a finished request is still brought up to date; a deleted
+# message or channel must not be retried forever. Open requests have no such limit.
+REFRESH_FOR = timedelta(days=14)
+UPGRADED = "before-022"  # `slack_state` of requests that were finished before the column existed: left alone
 
 
 def next_window(now: datetime, tz: tzinfo, at: time = REBOOT_AT) -> datetime:
@@ -141,6 +147,10 @@ def question(locale: Locale, request: RebootRequest, rules: RebootRules) -> tupl
     return text, [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
 
 
+def _fingerprint(text: str, blocks: list[dict[str, Any]]) -> str:
+    return hashlib.sha256(json.dumps([text, blocks], sort_keys=True).encode()).hexdigest()
+
+
 class RebootQuestions(CheckBase):
     def __init__(
         self,
@@ -164,8 +174,6 @@ class RebootQuestions(CheckBase):
         now = self._clock()
         needed = bool(report.data.get("reboot_required"))
         reason = ", ".join(str(p) for p in report.data.get("reboot_packages") or [])[:REASON_LIMIT]
-        stale: int | None = None  # its Slack message is updated after the commit
-        packages: str | None = None
         async with self._sessions() as session, session.begin():
             current = await session.scalar(
                 select(RebootRequest)
@@ -174,58 +182,74 @@ class RebootQuestions(CheckBase):
             )
             if current is not None and lapsed(current, now):
                 current.status = "expired"
-                stale = current.id
                 await session.flush()  # frees the host for the new question (one open row per host)
                 current = None
             if current is not None and not needed:
                 current.status = "obsolete"
-                stale = current.id
-            elif current is not None and current.status == "asked" and current.reason != reason:
-                stale, packages = current.id, reason  # open for days, so it has to name today's packages
+            elif current is not None and current.status == "asked":
+                current.reason = reason  # open for days, so it has to name today's packages
             elif current is None and needed:
                 token = secrets.token_urlsafe(16)
                 session.add(
                     RebootRequest(host=report.host, reason=reason, requested_at=now, status="asked", token=token)
                 )
-        if stale is not None:
-            await self._refresh(stale, reason=packages)
         await self.periodic(now)
 
-    async def _refresh(self, request_id: int, *, reason: str | None = None) -> None:
-        """Bring the Slack message up to date, with other packages when `reason` is given. The row stays locked while
-        Slack answers, so a slow edit cannot put an old state back over a newer one. Other packages are only stored
-        when Slack took them: otherwise the next report tries again."""
+    async def periodic(self, now: datetime) -> None:
+        """Let old questions and missed approvals expire, bring posted messages up to date, and post waiting questions
+        in the daytime (again after a Slack failure)."""
+        async with self._sessions() as session:
+            rows = (await session.scalars(select(RebootRequest).where(RebootRequest.status.in_(OPEN)))).all()
+        for request in rows:
+            if lapsed(request, now):
+                async with self._sessions() as session, session.begin():
+                    row = await session.get(RebootRequest, request.id, with_for_update=True)
+                    if row is not None and row.status in OPEN and lapsed(row, now):
+                        row.status = "expired"
+        await self._sync(now)
+        if ASK_FROM <= now.astimezone(self._locale.tz).time() < ASK_UNTIL:
+            async with self._sessions() as session:
+                waiting = await session.scalars(
+                    select(RebootRequest.id).where(RebootRequest.status == "asked", RebootRequest.slack_ts.is_(None))
+                )
+            for request_id in waiting.all():
+                await self._post(request_id)
+
+    async def _sync(self, now: datetime) -> None:
+        """Update every message that no longer shows its request: a change of state or packages, or an update that
+        failed before."""
+        recent = and_(
+            RebootRequest.requested_at > now - REFRESH_FOR, RebootRequest.slack_state.is_distinct_from(UPGRADED)
+        )
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(RebootRequest).where(
+                    RebootRequest.slack_ts.is_not(None),
+                    RebootRequest.slack_channel != LOG_CHANNEL,
+                    or_(RebootRequest.status.in_(OPEN), recent),
+                )
+            )
+        for request in rows.all():
+            if request.slack_state != _fingerprint(*question(self._locale, request, self.rules)):
+                await self._refresh(request.id)
+
+    async def _refresh(self, request_id: int) -> None:
+        """Bring the Slack message up to date. The row stays locked while Slack answers, so a slow edit cannot put an
+        old state back over a newer one. A failure leaves `slack_state` as it was: the next periodic step tries
+        again."""
         try:
             async with self._sessions() as session, session.begin():
                 request = await session.get(RebootRequest, request_id, with_for_update=True)
-                if request is None or (reason is not None and request.status != "asked"):
-                    return
-                if reason is not None:
-                    request.reason = reason
-                if request.slack_channel is None or request.slack_ts is None:
+                if request is None or request.slack_channel is None or request.slack_ts is None:
                     return
                 text, blocks = question(self._locale, request, self.rules)
+                state = _fingerprint(text, blocks)
+                if request.slack_state == state:
+                    return
                 await self._chat.update_message(request.slack_channel, request.slack_ts, text, blocks)
+                request.slack_state = state
         except Exception:
             log.exception("updating the reboot question %s failed", request_id)
-
-    async def periodic(self, now: datetime) -> None:
-        """Post waiting questions in the daytime (and again after a Slack failure); let old questions and missed
-        approvals expire."""
-        async with self._sessions() as session:
-            rows = (await session.scalars(select(RebootRequest).where(RebootRequest.status.in_(OPEN)))).all()
-        daytime = ASK_FROM <= now.astimezone(self._locale.tz).time() < ASK_UNTIL
-        for request in rows:
-            if request.status == "asked" and request.slack_ts is None:
-                if daytime:
-                    await self._post(request.id)
-            elif lapsed(request, now):
-                async with self._sessions() as session, session.begin():
-                    row = await session.get(RebootRequest, request.id, with_for_update=True)
-                    if row is None or row.status not in OPEN or not lapsed(row, now):
-                        continue
-                    row.status = "expired"
-                await self._refresh(row.id)
 
     async def _post(self, request_id: int) -> None:
         # The row stays locked while Slack answers, so a report and the periodic step cannot both post it. A failure
@@ -243,6 +267,7 @@ class RebootQuestions(CheckBase):
                 request.scheduled_for = request.expires_at = next_window(self._clock(), self._locale.tz)
                 text, blocks = question(self._locale, request, self.rules)
                 request.slack_channel, request.slack_ts = await self._chat.post_ops_message(text, blocks)
+                request.slack_state = _fingerprint(text, blocks)
         except Exception:
             log.exception("posting the reboot question %s for %s failed, retrying", request_id, host)
 

@@ -155,12 +155,116 @@ async def test_a_failed_update_of_the_message_leaves_the_question_usable(reboots
     chat.fail_update = True
     await patches(reboots, clock, packages=["libc6"])
 
-    [request] = await requests(sessions)
-    assert (request.status, request.reason) == ("asked", "linux-image-6.8.0-49-generic")
+    assert "linux-image" in chat.messages[0][0]
     chat.fail_update = False
-    await patches(reboots, clock, packages=["libc6"])  # the next report tries again
+    await reboots.periodic(clock.now)  # no further report needed
     assert "needs a reboot (libc6)" in chat.messages[0][0]
     assert await buttons.handle_reboot("U_ALICE", value) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "shown"),
+    [
+        ("approve", "Approved by <@U_ALICE>"),
+        ("expire", "The question expired"),
+        ("obsolete", "No longer needed"),
+        ("done", "Rebooted."),
+    ],
+)
+async def test_a_failed_update_is_retried_until_the_message_is_current(
+    reboots, buttons, sessions, chat, clock, change, shown
+):
+    await patches(reboots, clock)
+    chat.fail_update = True
+    if change == "approve":
+        await buttons.handle_reboot("U_ALICE", button_value(chat))
+    elif change == "expire":
+        clock.now = SUNDAY_FOUR
+    elif change == "obsolete":
+        await patches(reboots, clock, needed=False)
+    else:
+        async with sessions() as session, session.begin():
+            (await session.scalar(select(RebootRequest))).status = "done"
+    await reboots.periodic(clock.now)
+    assert shown not in chat.messages[0][0]
+
+    chat.fail_update = False
+    await reboots.periodic(clock.now)
+
+    assert shown in chat.messages[0][0] and len(chat.messages[0][1]) == 1
+
+
+async def test_a_current_message_is_not_sent_again(reboots, buttons, chat, clock, monkeypatch):
+    await patches(reboots, clock)
+    sent = []
+
+    async def count(*args):
+        sent.append(args)
+
+    monkeypatch.setattr(chat, "update_message", count)
+    await reboots.periodic(clock.now)
+    assert sent == []
+
+    await buttons.handle_reboot("U_ALICE", button_value(chat))
+    await reboots.periodic(clock.now)
+    await reboots.periodic(clock.now)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(("age", "tried"), [(timedelta(days=13), 1), (timedelta(days=15), 0)])
+async def test_a_finished_question_is_given_up_after_two_weeks(reboots, sessions, chat, clock, monkeypatch, age, tried):
+    await patches(reboots, clock)
+    sent = []
+
+    async def gone(*args):
+        sent.append(args)
+        raise RuntimeError("message_not_found")
+
+    monkeypatch.setattr(chat, "update_message", gone)
+    async with sessions() as session, session.begin():
+        (await session.scalar(select(RebootRequest))).status = "obsolete"
+    await reboots.periodic(clock.now + age)
+
+    assert len(sent) == tried
+
+
+@pytest.mark.parametrize(
+    "values", [{"status": "done", "slack_state": "before-022"}, {"status": "obsolete", "slack_channel": "log"}]
+)
+async def test_old_and_log_only_messages_are_left_alone(reboots, sessions, chat, clock, values):
+    await patches(reboots, clock)
+    sent = list(chat.messages)
+    async with sessions() as session, session.begin():
+        stored = await session.scalar(select(RebootRequest))
+        for name, value in values.items():
+            setattr(stored, name, value)
+
+    await reboots.periodic(clock.now)
+
+    assert chat.messages == sent
+
+
+async def test_an_open_question_from_before_the_upgrade_is_updated_once(reboots, sessions, chat, clock):
+    await patches(reboots, clock)
+    async with sessions() as session, session.begin():
+        (await session.scalar(select(RebootRequest))).slack_state = None
+    chat.messages[0] = ("old text", [])
+
+    await reboots.periodic(clock.now)
+
+    assert "needs a reboot" in chat.messages[0][0]
+    assert (await requests(sessions))[0].slack_state
+
+
+async def test_a_runner_set_up_later_gives_the_question_its_button(sessions, chat, clock):
+    clock.now = SATURDAY
+    without = RebootQuestions(sessions, chat, clock, rules=RebootRules(), locale=EN)
+    await patches(without, clock)
+    assert len(chat.messages[0][1]) == 1
+
+    await RebootQuestions(sessions, chat, clock, rules=RULES, locale=EN).periodic(clock.now)
+
+    assert chat.messages[0][1][1]["elements"][0]["action_id"] == "reboot_approve"
 
 
 async def test_a_slow_edit_cannot_put_the_button_back_after_the_approval(reboots, buttons, chat, clock, monkeypatch):
