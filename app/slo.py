@@ -40,6 +40,7 @@ ERRORS_ONLY = '"status.code"="STATUS_CODE_ERROR"'
 # The bucket boundaries of the duration histogram in milliseconds, as deploy/app-host/alloy/config.alloy sets them
 # (the connector's unit is ms). A latency threshold must be one of them, or its `le` selects no series.
 BUCKETS_MS = (50, 100, 250, 500, 1000, 2000, 5000)
+_BUCKET_OF = {ms / 1000: ms for ms in BUCKETS_MS}  # threshold in seconds -> its bucket; exact, no rounding
 
 
 class Burn(NamedTuple):
@@ -118,11 +119,7 @@ def parse(text: str) -> list[Slo]:
             if not isinstance(raw, dict) or set(raw) != {"threshold", "target"}:
                 raise SloError(f"{where}: latency needs threshold (seconds) and target (percent)")
             threshold = raw["threshold"]
-            if (
-                isinstance(threshold, bool)
-                or not isinstance(threshold, int | float)
-                or (round(threshold * 1000, 6) not in BUCKETS_MS)
-            ):
+            if isinstance(threshold, bool) or not isinstance(threshold, int | float) or threshold not in _BUCKET_OF:
                 bounds = ", ".join(_number_text(ms / 1000) for ms in BUCKETS_MS)
                 raise SloError(f"{where}: latency threshold must be a bucket boundary in seconds: {bounds}")
             latency = Latency(float(threshold), _number(raw["target"], f"{where}: latency target", 90, 100))
@@ -151,7 +148,7 @@ def _error_ratio(service: str, window: str) -> str:
 
 
 def _slow_ratio(service: str, threshold: float, window: str) -> str:
-    bound = "le=" + json.dumps(str(round(threshold * 1000)))  # seconds in slo.yml, milliseconds in the buckets
+    bound = "le=" + json.dumps(str(_BUCKET_OF[threshold]))  # seconds in slo.yml, milliseconds in the buckets
     fast = f'sum(rate({{__name__="{BUCKET}", {selector(service, bound)}}}[{window}]))'
     total = f'sum(rate({{__name__="{BUCKET}", {selector(service, "le=" + json.dumps("+Inf"))}}}[{window}]))'
     return f"(1 - {fast} / {total})"

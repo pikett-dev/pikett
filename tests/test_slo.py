@@ -179,7 +179,11 @@ def test_the_allowed_thresholds_are_the_buckets_alloy_writes():
     config = (ALLOY / "config.alloy").read_text(encoding="utf-8")
     listed = re.search(r'otelcol\.connector\.spanmetrics "default".*?buckets\s*=\s*\[([^\]]*)\]', config, re.S)
     assert listed
-    in_ms = [int(v[:-2]) if v.endswith("ms") else int(v[:-1]) * 1000 for v in re.findall(r'"(\w+)"', listed[1])]
+    in_ms = []
+    for value in re.findall(r'"([^"]*)"', listed[1]):
+        duration = re.fullmatch(r"(\d+)(ms|s)", value)
+        assert duration, f"unknown bucket {value!r}: teach this test and BUCKETS_MS about it"
+        in_ms.append(int(duration[1]) * (1 if duration[2] == "ms" else 1000))
     assert tuple(in_ms) == BUCKETS_MS
 
 
