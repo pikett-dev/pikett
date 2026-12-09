@@ -179,7 +179,7 @@ def test_the_calendar_file_folds_lines_at_75_octets_and_unfolding_gives_the_orig
 
 
 @pytest.mark.parametrize(
-    ("threshold", "label"), [("1", 'le="1"'), ("0.5", 'le="0.5"'), ("2.5", 'le="2.5"'), ("10", 'le="10"')]
+    ("threshold", "label"), [("1", 'le="1000"'), ("0.5", 'le="500"'), ("0.05", 'le="50"'), ("5", 'le="5000"')]
 )
 def test_the_latency_bucket_label_is_written_like_prometheus_writes_it(threshold, label):
     slo = (
@@ -187,7 +187,8 @@ def test_the_latency_bucket_label_is_written_like_prometheus_writes_it(threshold
         f"    latency:\n      threshold: {threshold}\n      target: 99\n"
     )
 
-    assert label in generate(parse(slo))  # `le="1"`, not `le="1.0"`: the bucket of a histogram is labelled 1
+    # The buckets are in milliseconds and labelled like `le="1000"`, never `le="1000.0"` or in seconds.
+    assert label in generate(parse(slo))
 
 
 # --- the access log ----------------------------------------------------------------------------------------

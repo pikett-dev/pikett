@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from app.slo import MAX_SLOS, SloError, burn_rate, generate, main, parse
-from tests.test_config_files import needs_docker, vmalert_check
+from tests.test_config_files import VMALERT_TOOL, docker, needs_docker, vmalert_check
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "deploy" / "vmalert" / "slo.example.yml"
 RULES = Path(__file__).resolve().parent.parent / "deploy" / "vmalert" / "rules"
@@ -66,7 +66,8 @@ def test_a_latency_slo_adds_its_own_alerts_on_the_duration_histogram():
     kinds = ("Fast", "Slow", "Ticket")
     assert set(rules) == {f"SLOBurn{k}" for k in kinds} | {f"SLOLatencyBurn{k}" for k in kinds}
     slow = rules["SLOLatencyBurnFast"]
-    assert 'le="0.5"' in slow["expr"] and 'le="+Inf"' in slow["expr"] and "duration_bucket" in slow["expr"]
+    # The span metrics are in milliseconds: 0.5 s is the bucket le="500".
+    assert 'le="500"' in slow["expr"] and 'le="+Inf"' in slow["expr"] and "duration_bucket" in slow["expr"]
     assert " > 0.144" in slow["expr"]  # 14.4 x 1 % budget
     assert slow["labels"]["sli"] == "latency" and "slower than 0.5 s" in slow["annotations"]["summary"]
 
@@ -114,6 +115,9 @@ def test_a_service_name_cannot_break_out_of_the_expression():
         (ONE.replace("service: acme-api", "service: 5"), "service"),
         (ONE + ONE.split("slos:\n")[1], "one SLO"),
         (ONE + "    latency:\n      threshold: 0\n      target: 99\n", "threshold"),
+        # A threshold that is no bucket boundary would select no series, and the alert would never fire.
+        (ONE + "    latency:\n      threshold: 0.3\n      target: 99\n", "bucket boundar"),
+        (ONE + "    latency:\n      threshold: 500\n      target: 99\n", "threshold"),
         (ONE + "    latency:\n      threshold: 0.5\n", "latency needs"),
         (ONE + "    latency:\n      threshold: 0.5\n      target: 100\n", "latency target"),
         ("slos: [", "not valid YAML"),
@@ -169,3 +173,56 @@ def test_vmalert_accepts_the_generated_rules_together_with_the_shipped_ones(tmp_
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert re.search(r"SLOBurn", (candidate / "slo.yml").read_text())
+
+
+def _latency_samples(service: str, slow: bool) -> list[dict[str, str]]:
+    """100 server requests a minute in milliseconds: all above 500 ms (slow) or all below (fast)."""
+    name = '{__name__="traces.span.metrics.duration_bucket","span.kind"="SPAN_KIND_SERVER"'
+    return [
+        {"series": f'{name},"service.name"="{service}",le="{le}"}}', "values": f"0+{per_minute}x60"}
+        for le, per_minute in (("500", 0 if slow else 100), ("+Inf", 100))
+    ]
+
+
+@needs_docker
+def test_a_latency_slo_fires_when_its_requests_are_slow_and_stays_quiet_when_they_are_fast(tmp_path):
+    """The generated rules, run by vmalert-tool on millisecond buckets: acme-api is slow, acme-web is fast."""
+    text = ONE + "    latency:\n      threshold: 0.5\n      target: 99\n"
+    text += text.split("slos:\n")[1].replace("acme-api", "acme-web")
+    generated = generate(parse(text))
+    (tmp_path / "slo.yml").write_text(generated)
+    summary = next(
+        r["annotations"]["summary"]
+        for r in yaml.safe_load(generated)["groups"][0]["rules"]
+        if r["alert"] == "SLOLatencyBurnFast" and r["labels"]["service.name"] == "acme-api"
+    )
+    test = {
+        "rule_files": ["/rules/slo.yml"],
+        "evaluation_interval": "1m",
+        "tests": [
+            {
+                "interval": "1m",
+                "input_series": _latency_samples("acme-api", slow=True) + _latency_samples("acme-web", slow=False),
+                "alert_rule_test": [
+                    {
+                        "eval_time": "30m",
+                        "groupname": "slo",
+                        "alertname": "SLOLatencyBurnFast",
+                        "exp_alerts": [
+                            {
+                                "exp_labels": {"severity": "P1", "service.name": "acme-api", "sli": "latency"},
+                                "exp_annotations": {"summary": summary},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    (tmp_path / "slo.test.yml").write_text(yaml.safe_dump(test, sort_keys=False))
+
+    result = docker(
+        "run", "--rm", "-v", f"{tmp_path}:/rules:ro", VMALERT_TOOL, "unittest", "--files=/rules/slo.test.yml",
+    )  # fmt: skip
+
+    assert result.returncode == 0, result.stdout + result.stderr
