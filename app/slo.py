@@ -117,11 +117,15 @@ def parse(text: str) -> list[Slo]:
             raw = item["latency"]
             if not isinstance(raw, dict) or set(raw) != {"threshold", "target"}:
                 raise SloError(f"{where}: latency needs threshold (seconds) and target (percent)")
-            threshold = _number(raw["threshold"], f"{where}: latency threshold", 0.001, 60)
-            if round(threshold * 1000, 6) not in BUCKETS_MS:
+            threshold = raw["threshold"]
+            if (
+                isinstance(threshold, bool)
+                or not isinstance(threshold, int | float)
+                or (round(threshold * 1000, 6) not in BUCKETS_MS)
+            ):
                 bounds = ", ".join(_number_text(ms / 1000) for ms in BUCKETS_MS)
                 raise SloError(f"{where}: latency threshold must be a bucket boundary in seconds: {bounds}")
-            latency = Latency(threshold, _number(raw["target"], f"{where}: latency target", 90, 100))
+            latency = Latency(float(threshold), _number(raw["target"], f"{where}: latency target", 90, 100))
         slos.append(Slo(service, _number(item["target"], f"{where}: target", 90, 100), int(window.group(1)), latency))
     names = [s.service for s in slos]
     if len(set(names)) != len(names):
