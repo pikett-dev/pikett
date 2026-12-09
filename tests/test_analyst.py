@@ -195,17 +195,69 @@ async def test_the_model_is_offered_the_registry_tools_and_the_submit_tool_only(
     assert llm.calls[0]["model"] == "claude-opus-5-5"
 
 
-def test_the_submit_schema_matches_the_model_including_the_limits():
+def _objects(schema):
+    """Every object schema in the submit schema, the top level first."""
+    yield schema
+    for spec in schema.get("properties", {}).values():
+        if spec.get("type") == "array":
+            yield from _objects(spec["items"])
+
+
+def test_the_submit_tool_is_strict_and_uses_only_keywords_strict_mode_accepts():
+    # Strict tool use makes the API return every required field (a missing `evidence` used up every model call), but
+    # it answers 400 to string length and array size limits, so those stay in the model and in the descriptions.
+    assert SUBMIT_TOOL["strict"] is True
+    unsupported = {"minLength", "maxLength", "maxItems", "minimum", "maximum", "oneOf", "not"}
+    for obj in _objects(SUBMIT_TOOL["input_schema"]):
+        assert obj["additionalProperties"] is False
+        assert set(obj["required"]) == set(obj["properties"])
+        for name, spec in obj["properties"].items():
+            assert not unsupported & set(spec), name
+            assert spec.get("minItems", 0) in (0, 1), name
+
+
+def test_the_submit_schema_matches_the_model_and_names_its_limits():
     hand = SUBMIT_TOOL["input_schema"]
     model = Analysis.model_json_schema()
     assert set(hand["properties"]) == set(model["properties"]) == set(hand["required"])
-    limits = ("maxLength", "minLength", "maxItems", "enum")
-    for name, spec in model["properties"].items():
-        for key in limits:
-            assert hand["properties"][name].get(key) == spec.get(key), (name, key)
-    for name, spec in model["$defs"]["Evidence"]["properties"].items():
-        for key in limits:
-            assert hand["properties"]["evidence"]["items"]["properties"][name].get(key) == spec.get(key), (name, key)
+    pairs = [(hand["properties"], model["properties"])]
+    pairs.append((hand["properties"]["evidence"]["items"]["properties"], model["$defs"]["Evidence"]["properties"]))
+    for hand_props, model_props in pairs:
+        assert set(hand_props) == set(model_props)
+        for name, spec in model_props.items():
+            assert hand_props[name].get("enum") == spec.get("enum"), name
+            if "maxLength" in spec:
+                assert f"At most {spec['maxLength']} characters" in hand_props[name]["description"], name
+            if "maxItems" in spec:
+                assert f"At most {spec['maxItems']} items" in hand_props[name]["description"], name
+
+
+async def test_a_submission_with_too_long_texts_is_cut_to_the_limits_not_rejected():
+    # A rejected submission costs a model call; a small model that keeps overshooting ran out of calls this way.
+    quote = "Connection is not available, request timed out after 30000ms"
+    long = submit(
+        summary="s" * 400,
+        cause="c" * 2000,
+        evidence=[{"quote": quote, "source": "query_logs"}] * 8,
+        fix_suggestion="f" * 1600,
+    )
+    llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(long)])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.error is None and outcome.analysis is not None and outcome.iterations == 2
+    analysis = outcome.analysis
+    assert (len(analysis.summary), len(analysis.cause), len(analysis.fix_suggestion)) == (300, 1500, 1500)
+    assert analysis.summary.endswith("…") and analysis.cause.startswith("c" * 1000)
+    assert len(analysis.evidence) == 6 and outcome.dropped_evidence == 0
+
+
+async def test_a_cut_quote_still_counts_as_evidence_and_a_too_short_one_is_dropped():
+    long_quote = LOG_LINE + " " + "x" * 400  # the start is in the tool result, the rest is not
+    evidence = [{"quote": long_quote, "source": "query_logs"}, {"quote": "short", "source": "query_logs"}]
+    llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(submit(evidence=evidence))])
+    outcome = await analyst(llm, logs=FakeLogs([{"_msg": long_quote}])).run(INCIDENT)
+    assert outcome.analysis is not None and outcome.iterations == 2
+    assert [len(e.quote) for e in outcome.analysis.evidence] == [400]
+    assert outcome.verified and outcome.dropped_evidence == 1
 
 
 def test_quotes_match_decoded_json_strings_not_their_escapes():
