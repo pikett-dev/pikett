@@ -88,6 +88,13 @@ def test_the_shipped_rules_fire_on_the_samples_of_their_rule_tests() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_the_span_metrics_are_in_the_milliseconds_the_app_rules_expect() -> None:
+    """apps.yml compares durations with milliseconds; a span metrics unit of seconds would silence SlowRoute."""
+    config = (ALLOY / "config.alloy").read_text(encoding="utf-8")
+    spanmetrics = config[config.index('otelcol.connector.spanmetrics "default"') :]
+    assert re.search(r'histogram\s*\{[^}]*unit\s*=\s*"ms"', spanmetrics)
+
+
 @needs_docker
 def test_the_alloy_files_load_together_and_the_examples_find_the_shipped_components(tmp_path: Path) -> None:
     """One directory, as the agent loads it: config.alloy plus the examples copied as local-*.alloy."""

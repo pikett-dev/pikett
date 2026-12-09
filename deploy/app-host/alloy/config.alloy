@@ -42,6 +42,8 @@ otelcol.processor.filter "noise" {
 // RED metrics from 100 % of the spans, before sampling drops any trace.
 otelcol.connector.spanmetrics "default" {
   histogram {
+    // The rules in deploy/vmalert/rules/apps.yml expect milliseconds (le=50 ... 5000).
+    unit = "ms"
     explicit {
       buckets = ["50ms", "100ms", "250ms", "500ms", "1s", "2s", "5s"]
     }

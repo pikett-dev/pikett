@@ -16,7 +16,7 @@ uv sync
 pre-commit install            # optional: runs ruff and gitleaks before each commit
 ```
 
-Docker must be running for the tests: Testcontainers starts a real Postgres, and some tests run the pinned vmalert and Alloy images over the shipped rules and configuration (the first run pulls them).
+Docker must be running for the tests: Testcontainers starts a real Postgres, and some tests run the pinned vmalert, vmalert-tool and Alloy images over the shipped rules and configuration (the first run pulls them). A rule test with sample data goes into `tests/vmalert/<rule file>.test.yml`.
 
 ## The gate
 
