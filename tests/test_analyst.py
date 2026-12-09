@@ -355,3 +355,54 @@ def test_a_question_from_the_thread_is_part_of_the_incident_text_and_marked_as_t
     assert "Question from the person handling this incident" in with_question.describe()
     assert "did the last deploy change anything?" in with_question.describe()
     assert "Question" not in INCIDENT.describe()
+
+
+async def test_a_quote_of_blanks_only_is_dropped_not_matched_everywhere():
+    blank = {"quote": " " * 20, "source": "query_logs"}
+    llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(submit(evidence=[blank], confidence="high"))])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.analysis is not None and outcome.analysis.evidence == []
+    assert outcome.dropped_evidence == 1 and outcome.analysis.confidence == "low"
+
+
+@pytest.mark.parametrize(
+    "field", ["runbook", "runbook_host", "runbook_application", "fix_repo", "fix_title", "fix_diff"]
+)
+async def test_a_too_long_identifier_or_diff_is_sent_back_not_cut(field):
+    # A cut id names something else and a cut diff does not apply: the model has to write it again.
+    llm = ScriptedLlm([llm_reply(submit(**{field: "x" * 2100})), llm_reply(submit())])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.analysis is not None and outcome.iterations == 2
+    error_block = llm.calls[1]["messages"][-1]["content"][0]
+    assert error_block["is_error"] is True and field in error_block["content"]
+
+
+async def test_a_quote_that_is_mostly_blanks_before_the_cut_is_dropped():
+    padded = {"quote": " " * 395 + LOG_LINE, "source": "query_logs"}  # after the cut at 400 only "Hikar" is left
+    llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(submit(evidence=[padded], confidence="high"))])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.analysis is not None and outcome.analysis.evidence == []
+    assert outcome.dropped_evidence == 1 and outcome.analysis.confidence == "low"
+
+
+async def test_a_quote_with_a_true_start_and_an_invented_rest_is_dropped_not_cut_into_evidence():
+    invented = {"quote": LOG_LINE + " " + "y" * 400, "source": "query_logs"}  # only the first part is in the log
+    llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(submit(evidence=[invented], confidence="high"))])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.analysis is not None and outcome.analysis.evidence == []
+    assert outcome.dropped_evidence == 1 and outcome.analysis.confidence == "low"
+
+
+async def test_the_limit_of_six_keeps_the_first_backed_quotes_not_the_first_quotes():
+    invented = [{"quote": f"invented log line number {i}", "source": "query_logs"} for i in range(6)]
+    real = {"quote": LOG_LINE, "source": "query_logs"}
+    llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(submit(evidence=[*invented, real]))])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.analysis is not None and [e.quote for e in outcome.analysis.evidence] == [LOG_LINE]
+    assert outcome.dropped_evidence == 6 and outcome.verified
+
+
+async def test_the_confidence_is_accepted_in_any_case():
+    llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(submit(confidence="High"))])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.analysis is not None and outcome.analysis.confidence == "high" and outcome.iterations == 2

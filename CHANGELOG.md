@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+- **Fix: an analysis no longer runs out of model calls on a rejected submission.** A small model (the automatic runs use `AGENT_FALLBACK_MODEL`) sometimes sent `submit_analysis` without `evidence` or with a text over its limit, again and again, until `no analysis after N model calls`. The submit tool now uses strict tool use, so the API returns every field with its type; the length limits are named in the descriptions instead (strict mode refuses them). Prose that is too long (summary, cause, affected, immediate action, fix suggestion, risk) is cut with an ellipsis instead of being sent back; an over-long runbook id, host, repository or diff is still sent back, because a cut one would name something else. Each quote is now checked against the tool results before anything is cut, so the limit of six keeps the first six quotes that are backed, a quote longer than 400 characters is cut (without an ellipsis) only after its whole text was found, and a quote with fewer than 12 characters left after the cut counts as dropped evidence. The confidence is accepted in any case (`High`). No settings or schema changes.
+
 ## 0.9.1 - 2026-12-09
 
 No settings or schema changes. Deploy the release; vmalert loads the corrected `SlowRoute` with the deploy. The runners and app servers stay as they are: the shorter validity of a reboot job is part of the signed job, and the Alloy config only names the unit it already used. Two checks of your own rules: a copy of `apps.yml` among them needs `> 1000` (see below), and a latency SLO needs its rules generated again, with a threshold in seconds that is a bucket boundary.
