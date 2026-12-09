@@ -1,0 +1,76 @@
+# Rule test for deploy/vmalert/rules/apps.yml, run by tests/test_config_files.py with vmalert-tool.
+# The span metrics are in milliseconds (the default unit of the Alloy spanmetrics connector), so the buckets are
+# le=50 ... 5000. Each route gets 100 requests a minute, all in one bucket:
+# GET /fast in 100-250 ms (p95 = 242.5 ms), GET /edge in 500-1000 ms (p95 = 975 ms, just below the threshold),
+# GET /slow in 1000-2000 ms (p95 = 1950 ms).
+rule_files:
+  - /rules/apps.yml
+evaluation_interval: 30s
+tests:
+  - interval: 1m
+    input_series:
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="50"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="100"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="250"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="500"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="1000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="2000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="5000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /fast","span.kind"="SPAN_KIND_SERVER",le="+Inf"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="50"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="100"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="250"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="500"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="1000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="2000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="5000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /edge","span.kind"="SPAN_KIND_SERVER",le="+Inf"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="50"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="100"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="250"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="500"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="1000"}'
+        values: "0+0x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="2000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="5000"}'
+        values: "0+100x30"
+      - series: '{__name__="traces.span.metrics.duration_bucket","service.name"="acme-api","span.name"="GET /slow","span.kind"="SPAN_KIND_SERVER",le="+Inf"}'
+        values: "0+100x30"
+    alert_rule_test:
+      # Not yet: the condition must hold for 10 minutes.
+      - eval_time: 5m
+        groupname: apps
+        alertname: SlowRoute
+        exp_alerts: []
+      # Only the slow route fires; p95 values of 242.5 ms and 975 ms stay below 1 s.
+      - eval_time: 20m
+        groupname: apps
+        alertname: SlowRoute
+        exp_alerts:
+          - exp_labels:
+              severity: P2
+              service.name: acme-api
+              span.name: GET /slow
+            exp_annotations:
+              summary: p95 of GET /slow (acme-api) is above 1 s
