@@ -2,6 +2,7 @@ import asyncio
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from app.agent.analysis import SUBMIT_TOOL, Analysis, verify_evidence
 from app.agent.analyst import Analyst, IncidentContext
@@ -406,3 +407,188 @@ async def test_the_confidence_is_accepted_in_any_case():
     llm = ScriptedLlm([llm_reply(search_logs()), llm_reply(submit(confidence="High"))])
     outcome = await analyst(llm).run(INCIDENT)
     assert outcome.analysis is not None and outcome.analysis.confidence == "high" and outcome.iterations == 2
+
+
+def _fit(data, results=(("query_logs", LOG_LINE),)):
+    from app.agent.analysis import fit_submission
+
+    return fit_submission(data, list(results))
+
+
+def _args(**overrides):
+    return {**submit().input, **overrides}
+
+
+@pytest.mark.parametrize("data", [None, "text", 42, [], [_args()], ("a", "b")])
+def test_a_submission_that_is_not_a_dict_is_rejected(data):
+    with pytest.raises(ValidationError):
+        _fit(data)
+
+
+@pytest.mark.parametrize("item", ["a quote as plain text", 7, ["quote", "query_logs"]])
+def test_an_evidence_item_that_is_not_a_dict_is_rejected_not_dropped(item):
+    with pytest.raises(ValidationError):
+        _fit(_args(evidence=[item]))
+
+
+def test_a_null_evidence_item_is_rejected_not_counted_as_a_dropped_quote():
+    with pytest.raises(ValidationError):
+        _fit(_args(evidence=[None]))
+
+
+@pytest.mark.parametrize("evidence", ["not a list", None, {"quote": LOG_LINE, "source": "query_logs"}])
+def test_evidence_that_is_not_a_list_is_rejected(evidence):
+    with pytest.raises(ValidationError):
+        _fit(_args(evidence=evidence))
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"quote": LOG_LINE, "source": 5},
+        {"quote": LOG_LINE, "source": None},
+        {"quote": LOG_LINE},
+        {"quote": 12345678901234, "source": "query_logs"},
+        {"source": "query_logs"},
+    ],
+)
+def test_an_evidence_item_with_a_quote_or_source_of_the_wrong_type_is_rejected(item):
+    with pytest.raises(ValidationError):
+        _fit(_args(evidence=[item]))
+
+
+def test_a_good_item_does_not_save_a_bad_item_next_to_it():
+    with pytest.raises(ValidationError):
+        _fit(_args(evidence=[{"quote": LOG_LINE, "source": "query_logs"}, "junk"]))
+
+
+def test_a_missing_evidence_field_is_rejected():
+    data = _args()
+    del data["evidence"]
+    with pytest.raises(ValidationError):
+        _fit(data)
+
+
+def test_an_empty_evidence_list_is_valid_and_drops_nothing():
+    analysis, dropped = _fit(_args(evidence=[]))
+    assert analysis.evidence == [] and dropped == 0
+
+
+@pytest.mark.parametrize("confidence", ["urgent", "", "hi gh", " high", "high ", None, 3, ["high"]])
+def test_a_confidence_with_an_unknown_value_is_still_rejected(confidence):
+    with pytest.raises(ValidationError):
+        _fit(_args(confidence=confidence))
+
+
+@pytest.mark.parametrize("confidence", ["LOW", "Medium", "hIgH"])
+def test_the_confidence_is_lower_cased(confidence):
+    analysis, _ = _fit(_args(confidence=confidence))
+    assert analysis.confidence == confidence.lower()
+
+
+@pytest.mark.parametrize("field,limit", [("summary", 300), ("cause", 1500), ("affected", 600), ("risk", 600)])
+def test_prose_exactly_at_the_limit_is_kept_and_one_over_is_cut_to_the_limit(field, limit):
+    exact, _ = _fit(_args(**{field: "ä" * limit}))
+    assert getattr(exact, field) == "ä" * limit
+    over, _ = _fit(_args(**{field: "ä" * (limit + 1)}))
+    assert getattr(over, field) == "ä" * (limit - 1) + "…" and len(getattr(over, field)) == limit
+
+
+def test_an_empty_summary_is_still_rejected_not_filled():
+    with pytest.raises(ValidationError):
+        _fit(_args(summary=""))
+
+
+def test_a_prose_field_that_is_not_a_string_is_rejected():
+    with pytest.raises(ValidationError):
+        _fit(_args(cause=["a", "list"]))
+
+
+def test_a_quote_of_exactly_the_minimum_length_is_kept_and_one_short_is_dropped():
+    twelve, eleven = "Connection i", "onnection i"
+    analysis, dropped = _fit(
+        _args(evidence=[{"quote": twelve, "source": "query_logs"}, {"quote": eleven, "source": "query_logs"}])
+    )
+    assert [e.quote for e in analysis.evidence] == [twelve] and dropped == 1
+
+
+def test_a_quote_of_exactly_400_characters_is_kept_unchanged():
+    quote = "ö" + "x" * 399
+    analysis, dropped = _fit(_args(evidence=[{"quote": quote, "source": "query_logs"}]), [("query_logs", quote)])
+    assert [e.quote for e in analysis.evidence] == [quote] and dropped == 0
+
+
+def test_a_quote_with_umlauts_is_backed_by_a_result_with_umlauts():
+    line = "Zeitüberschreitung beim Öffnen der Verbindung für Straße 5"
+    analysis, dropped = _fit(_args(evidence=[{"quote": line, "source": "query_logs"}]), [("query_logs", line)])
+    assert len(analysis.evidence) == 1 and dropped == 0
+
+
+def test_a_quote_is_dropped_when_only_another_tool_returned_it():
+    item = {"quote": LOG_LINE, "source": "query_metrics"}
+    analysis, dropped = _fit(_args(evidence=[item]))
+    assert analysis.evidence == [] and dropped == 1
+
+
+def test_a_source_that_no_tool_has_is_dropped_not_raised():
+    item = {"quote": LOG_LINE, "source": "no_such_tool"}
+    analysis, dropped = _fit(_args(evidence=[item]))
+    assert analysis.evidence == [] and dropped == 1
+
+
+def test_a_long_source_is_cut_only_after_the_quote_was_found():
+    item = {"quote": LOG_LINE, "source": "query_logs"}
+    analysis, _ = _fit(_args(evidence=[{**item, "source": "query_logs" + "x" * 200}]))
+    assert analysis.evidence == []  # the long source names no tool, so the item is dropped before any cut
+
+
+def test_exactly_six_backed_quotes_are_kept_and_the_seventh_is_over_the_limit(caplog):
+    lines = [f"backed log line number {i}" for i in range(7)]
+    items = [{"quote": line, "source": "query_logs"} for line in lines]
+    with caplog.at_level("INFO", logger="app.agent.analysis"):
+        analysis, dropped = _fit(_args(evidence=items[:6]), [("query_logs", "\n".join(lines))])
+        assert len(analysis.evidence) == 6 and dropped == 0 and not caplog.records
+        analysis, dropped = _fit(_args(evidence=items), [("query_logs", "\n".join(lines))])
+    assert [e.quote for e in analysis.evidence] == lines[:6] and dropped == 0
+    assert len(caplog.records) == 1 and "1 evidence items over the limit" in caplog.text
+
+
+def test_the_log_line_holds_counts_only_no_content(caplog):
+    secret = "marker-text-in-the-cause"  # noqa: S105
+    with caplog.at_level("INFO", logger="app.agent.analysis"):
+        _fit(_args(cause=secret + "c" * 1600))
+    assert "1 texts cut" in caplog.text and secret not in caplog.text
+
+
+def test_the_input_is_not_changed():
+    data = _args(
+        summary="s" * 400, confidence="HIGH", evidence=[{"quote": LOG_LINE + "z" * 400, "source": "query_logs"}]
+    )
+    before = json.dumps(data, sort_keys=True)
+    _fit(data, [("query_logs", LOG_LINE + "z" * 400)])
+    assert json.dumps(data, sort_keys=True) == before
+
+
+async def test_a_submission_that_is_not_a_dict_goes_back_to_the_model_as_an_error():
+    llm = ScriptedLlm([llm_reply(ToolCall("toolu_submit", "submit_analysis", "oops")), llm_reply(submit())])
+    outcome = await analyst(llm).run(INCIDENT)
+    assert outcome.analysis is not None and outcome.iterations == 2
+    assert llm.calls[1]["messages"][-1]["content"][0]["is_error"] is True
+
+
+def test_the_submit_schema_names_the_minimum_lengths_of_the_model():
+    hand = SUBMIT_TOOL["input_schema"]["properties"]
+    model = Analysis.model_json_schema()
+    pairs = [
+        (hand, model["properties"]),
+        (hand["evidence"]["items"]["properties"], model["$defs"]["Evidence"]["properties"]),
+    ]
+    for hand_props, model_props in pairs:
+        for name, spec in model_props.items():
+            minimum = spec.get("minLength", 0)
+            text = hand_props[name].get("description", "")
+            expected = "Not empty." if minimum == 1 else f"At least {minimum} characters." if minimum else None
+            if expected:
+                assert expected in text, name
+            else:
+                assert "Not empty." not in text and "At least" not in text, name
