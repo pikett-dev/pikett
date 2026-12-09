@@ -196,11 +196,11 @@ _EVIDENCE_LIMITS = {
 }
 
 
-def _fit_evidence(item: Any, pool: dict[str, list[str]]) -> Any:
+def _fit_evidence(item: dict[str, Any], pool: dict[str, list[str]]) -> dict[str, Any] | None:
     """One evidence item cut to its limits, or None for a quote that no result of its tool backs or that is too short
     to check. The whole quote is checked before the cut: a true start must not carry an invented rest. Anything that
     is not a quote and a source of text is left to pydantic."""
-    if not (isinstance(item, dict) and isinstance(item.get("quote"), str) and isinstance(item.get("source"), str)):
+    if not (isinstance(item.get("quote"), str) and isinstance(item.get("source"), str)):
         return item
     if not _backed(item["quote"], item["source"], pool):
         return None
@@ -233,7 +233,8 @@ def fit_submission(data: Any, tool_results: Sequence[tuple[str, str]]) -> tuple[
     if isinstance(confidence := fitted.get("confidence"), str):
         fitted["confidence"] = confidence.lower()
     dropped = over = 0
-    if isinstance(evidence := fitted.get("evidence"), list):
+    evidence = fitted.get("evidence")
+    if isinstance(evidence, list) and all(isinstance(i, dict) for i in evidence):  # anything else: pydantic rejects it
         pool = _pool(tool_results)
         kept = [item for item in (_fit_evidence(i, pool) for i in evidence) if item is not None]
         dropped, over = len(evidence) - len(kept), max(len(kept) - MAX_EVIDENCE, 0)
