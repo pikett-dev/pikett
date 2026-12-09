@@ -17,6 +17,11 @@ OPS_COMPOSE = ROOT / "deploy" / "ops-server" / "compose.yml"
 APP_COMPOSE = ROOT / "deploy" / "app-host" / "compose.yml"
 RULES = ROOT / "deploy" / "vmalert" / "rules"
 ALLOY = ROOT / "deploy" / "app-host" / "alloy"
+RULE_TESTS = Path(__file__).parent / "vmalert"
+# Only the tests use vmalert-tool, so it is pinned here; keep its version equal to the vmalert pin in OPS_COMPOSE.
+VMALERT_TOOL = (
+    "victoriametrics/vmalert-tool:v1.154.0@sha256:f7625a4441ab53a08c7aed5464149ce962fe00f91b5da75c911df56c09e3c2e7"
+)
 
 
 @functools.cache
@@ -63,6 +68,24 @@ def test_vmalert_accepts_the_shipped_rules_refuses_a_broken_one_and_lets_a_file_
     empty = tmp_path / "empty"
     empty.mkdir()
     assert vmalert_check(empty).returncode != 0
+
+
+def test_vmalert_tool_has_the_version_of_vmalert() -> None:
+    version = re.compile(r":(v[0-9.]+)@")
+    vmalert = version.search(pinned(OPS_COMPOSE, "victoriametrics/vmalert"))
+    tool = version.search(VMALERT_TOOL)
+    assert vmalert and tool and vmalert.group(1) == tool.group(1)
+
+
+@needs_docker
+def test_the_shipped_rules_fire_on_the_samples_of_their_rule_tests() -> None:
+    """tests/vmalert/*.test.yml, run by vmalert-tool against the shipped rules (mounted at /rules)."""
+    assert list(RULE_TESTS.glob("*.test.yml")), "an empty glob would pass without running anything"
+    result = docker(
+        "run", "--rm", "-v", f"{RULES}:/rules:ro", "-v", f"{RULE_TESTS}:/tests:ro", VMALERT_TOOL,
+        "unittest", "--files=/tests/*.test.yml",
+    )  # fmt: skip
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @needs_docker
