@@ -49,7 +49,7 @@ slos:
     target: 99.9        # percent of the requests that must succeed
     window: 30d         # 7d to 90d
     latency:            # optional
-      threshold: 0.5    # seconds, a bucket boundary of the duration histogram
+      threshold: 0.5    # seconds: 0.05, 0.1, 0.25, 0.5, 1, 2 or 5 (the histogram buckets)
       target: 99
 ```
 

@@ -11,7 +11,7 @@ the budget goes quickly and stops firing quickly once the problem is over.
         target: 99.9             # percent of the requests that must succeed
         window: 30d              # 7d to 90d
         latency:                 # optional: percent of the requests that must be faster than the threshold
-          threshold: 0.5         # seconds, one of the bucket boundaries of the duration histogram
+          threshold: 0.5         # seconds: 0.05, 0.1, 0.25, 0.5, 1, 2 or 5 (the histogram buckets)
           target: 99
 
 Run `python -m app.slo slo.yml -o deploy/vmalert/rules.local/slo.yml` and deploy the file with the other own rules.
@@ -37,6 +37,9 @@ _WINDOW = re.compile(r"(\d{1,3})d")
 CALLS = "traces.span.metrics.calls"
 BUCKET = "traces.span.metrics.duration_bucket"
 ERRORS_ONLY = '"status.code"="STATUS_CODE_ERROR"'
+# The bucket boundaries of the duration histogram in milliseconds, as deploy/app-host/alloy/config.alloy sets them
+# (the connector's unit is ms). A latency threshold must be one of them, or its `le` selects no series.
+BUCKETS_MS = (50, 100, 250, 500, 1000, 2000, 5000)
 
 
 class Burn(NamedTuple):
@@ -114,10 +117,11 @@ def parse(text: str) -> list[Slo]:
             raw = item["latency"]
             if not isinstance(raw, dict) or set(raw) != {"threshold", "target"}:
                 raise SloError(f"{where}: latency needs threshold (seconds) and target (percent)")
-            latency = Latency(
-                _number(raw["threshold"], f"{where}: latency threshold", 0.001, 60),
-                _number(raw["target"], f"{where}: latency target", 90, 100),
-            )
+            threshold = _number(raw["threshold"], f"{where}: latency threshold", 0.001, 60)
+            if round(threshold * 1000, 6) not in BUCKETS_MS:
+                bounds = ", ".join(_number_text(ms / 1000) for ms in BUCKETS_MS)
+                raise SloError(f"{where}: latency threshold must be a bucket boundary in seconds: {bounds}")
+            latency = Latency(threshold, _number(raw["target"], f"{where}: latency target", 90, 100))
         slos.append(Slo(service, _number(item["target"], f"{where}: target", 90, 100), int(window.group(1)), latency))
     names = [s.service for s in slos]
     if len(set(names)) != len(names):
@@ -143,7 +147,7 @@ def _error_ratio(service: str, window: str) -> str:
 
 
 def _slow_ratio(service: str, threshold: float, window: str) -> str:
-    bound = "le=" + json.dumps(_number_text(threshold))
+    bound = "le=" + json.dumps(str(round(threshold * 1000)))  # seconds in slo.yml, milliseconds in the buckets
     fast = f'sum(rate({{__name__="{BUCKET}", {selector(service, bound)}}}[{window}]))'
     total = f'sum(rate({{__name__="{BUCKET}", {selector(service, "le=" + json.dumps("+Inf"))}}}[{window}]))'
     return f"(1 - {fast} / {total})"

@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.slo import MAX_SLOS, SloError, burn_rate, generate, main, parse
-from tests.test_config_files import VMALERT_TOOL, docker, needs_docker, vmalert_check
+from app.slo import BUCKETS_MS, MAX_SLOS, SloError, burn_rate, generate, main, parse
+from tests.test_config_files import ALLOY, VMALERT_TOOL, docker, needs_docker, vmalert_check
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "deploy" / "vmalert" / "slo.example.yml"
 RULES = Path(__file__).resolve().parent.parent / "deploy" / "vmalert" / "rules"
@@ -173,6 +173,14 @@ def test_vmalert_accepts_the_generated_rules_together_with_the_shipped_ones(tmp_
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert re.search(r"SLOBurn", (candidate / "slo.yml").read_text())
+
+
+def test_the_allowed_thresholds_are_the_buckets_alloy_writes():
+    config = (ALLOY / "config.alloy").read_text(encoding="utf-8")
+    listed = re.search(r'otelcol\.connector\.spanmetrics "default".*?buckets\s*=\s*\[([^\]]*)\]', config, re.S)
+    assert listed
+    in_ms = [int(v[:-2]) if v.endswith("ms") else int(v[:-1]) * 1000 for v in re.findall(r'"(\w+)"', listed[1])]
+    assert tuple(in_ms) == BUCKETS_MS
 
 
 def _latency_samples(service: str, slow: bool) -> list[dict[str, str]]:
