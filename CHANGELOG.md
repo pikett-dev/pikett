@@ -4,7 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
-No settings or schema changes. The runners stay as they are: the shorter validity is part of the signed job.
+## 0.9.1 - 2026-12-09
+
+No settings or schema changes. Deploy the release; vmalert loads the corrected `SlowRoute` with the deploy. The runners and app servers stay as they are: the shorter validity of a reboot job is part of the signed job, and the Alloy config only names the unit it already used. Two checks of your own rules: a copy of `apps.yml` among them needs `> 1000` (see below), and a latency SLO needs its rules generated again, with a threshold in seconds that is a bucket boundary.
 
 - **Fix: a reboot cannot start after its window.** A job created shortly before the end of the window stayed valid for 15 minutes. It now runs out with the window, and a job whose request is no longer approved (a newer report needs no reboot) is not delivered or started, also not when the runner repeats a start whose answer it lost.
 - **Fix: `SlowRoute` fires only above 1 s.** The span metrics are in milliseconds, but the rule compared their p95 with 1, so every server route slower than 1 ms opened a P2 incident. It now compares with 1000. vmalert loads the shipped rule with the deploy. If you keep your own copy of `apps.yml` among your own rules, change `> 1` to `> 1000` there too: in the `rules/` folder of your configuration repository if your pipeline sends it (it replaces `rules.local/` on every deploy), otherwise in `deploy/vmalert/rules.local/`. A rule test (`tests/vmalert/apps.test.yml`, run with vmalert-tool) covers it. The Alloy config now names the unit (`unit = "ms"`, the default it had before), so app servers need no `agent.sh deploy` for this.
