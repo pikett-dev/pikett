@@ -19,7 +19,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.agent.analysis import SUBMIT_TOOL, SUBMIT_TOOL_NAME, Analysis, verify_evidence
+from app.agent.analysis import SUBMIT_TOOL, SUBMIT_TOOL_NAME, Analysis, fit_submission, verify_evidence
 from app.agent.llm import Llm, LlmError, MaskedLlm, ToolCall
 from app.agent.masking import Masker
 from app.agent.tools import ToolRegistry
@@ -115,7 +115,7 @@ class AnalysisOutcome:
     tool_calls: int
     models: tuple[str, ...] = ()  # every model that answered, in order of first use (more than one: moved down)
     analysis: Analysis | None = None
-    dropped_evidence: int = 0  # quotes that appear in no result of the tool they name
+    dropped_evidence: int = 0  # quotes that appear in no result of the tool they name, or are too short to check
     error: str | None = None
 
     @property
@@ -239,7 +239,9 @@ class Analyst:
 
             submitted, results = await self._execute(reply.tool_calls, registry, state)
             if submitted is not None:
-                return verify_evidence(submitted, state.tool_results)
+                analysis, unbacked = submitted
+                checked, dropped = verify_evidence(analysis, state.tool_results)
+                return checked, dropped + unbacked
             if state.iterations == self._max_iterations - 1:
                 results.append({"type": "text", "text": f"This is your last call. Submit with {SUBMIT_TOOL_NAME} now."})
             messages.append({"role": "user", "content": results})
@@ -248,18 +250,18 @@ class Analyst:
 
     async def _execute(
         self, calls: Sequence[ToolCall], registry: ToolRegistry, state: _Run
-    ) -> tuple[Analysis | None, list[dict[str, Any]]]:
+    ) -> tuple[tuple[Analysis, int] | None, list[dict[str, Any]]]:
         """Checks a submission first; only if there is none (or it is invalid) runs the lookups, side by side.
 
         A valid submission ends the run, so lookups issued in the same reply are skipped: the model had not seen
         their results when it wrote the analysis, and they must not count as evidence for it.
         """
         by_id: dict[str, dict[str, Any]] = {}
-        submitted: Analysis | None = None
+        submitted: tuple[Analysis, int] | None = None  # the analysis and the quotes it dropped
         for call in calls:
             if call.name == SUBMIT_TOOL_NAME:
                 try:
-                    submitted = Analysis.model_validate(call.input)
+                    submitted = fit_submission(call.input, state.tool_results)
                     by_id[call.id] = _tool_result(call.id, "received")
                 except ValidationError as exc:
                     problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
