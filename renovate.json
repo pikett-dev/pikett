@@ -23,6 +23,20 @@
       "description": "drain3 is pinned on purpose (app/agent/fingerprints.py reads its internals, see pyproject.toml)",
       "matchPackageNames": ["drain3"],
       "enabled": false
+    },
+    {
+      "description": "Database major upgrades need a dump/restore or pg_upgrade plan, never a plain tag change",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres", "mariadb"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "A new Python runtime is a planned upgrade of its own; digest updates of the pinned version still come",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["python"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
     }
   ]
 }
