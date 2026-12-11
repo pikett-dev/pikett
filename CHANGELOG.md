@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+- **Renovate no longer proposes major upgrades of `postgres` and `mariadb` or a new `python` runtime image** (#99). These need a planned migration; digest updates of the pinned versions still come.
+
 ## 0.9.2 - 2026-12-10
 
 No settings or schema changes. Deploy the release; the runners and collectors stay as they are.
