@@ -81,7 +81,7 @@ services:
   uptime-kuma:
     restart: unless-stopped
     mem_limit: 384m
-    image: louislam/uptime-kuma:2-slim@sha256:3c3a54a7338a41129163d933295076424e51b07f861a4cdf96a68b50bdde7a73
+    image: louislam/uptime-kuma:2-slim@sha256:4028be66c425621731407e992343d486f7b74e4e28956de032ce85552285beaa
     depends_on:
       kuma-db:
         condition: service_healthy
