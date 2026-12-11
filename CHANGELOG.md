@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.9.3 - 2026-12-11
+
+No settings or schema changes. One step on every server that runs the collector: Trivy moves to 0.77.0 on the ops server, so set the client image to the same version in `/etc/ops-collect.env` (add the line if it is missing: the default in the installed `ops-collect.py` changes only when the collector is installed again), or the scans run with a client older than the server:
+
+```
+TRIVY_IMAGE=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+```
+
+- **Updated images** (#93, #94, #96, #97, #98): Trivy 0.76.2 → 0.77.0 (server, collector default and env example together), and new digests of `louislam/uptime-kuma:2-slim`, `mariadb:11.8`, `postgres:18` and the `python:3.12-slim` base image. The rebuilt base images remove a large part of the fixable findings in a Trivy scan (for `postgres:18` HIGH 94 → 37). Postgres and MariaDB stay on the same major version, the data volumes are used as they are.
 - **Renovate no longer proposes major upgrades of `postgres` and `mariadb` or a new `python` runtime image** (#99). These need a planned migration; digest updates of the pinned versions still come.
 
 ## 0.9.2 - 2026-12-10
