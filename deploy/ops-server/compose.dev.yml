@@ -24,7 +24,7 @@ services:
   # Alloy watches this Docker host (containers, logs, host metrics) and takes OTLP on localhost:4318. It reaches
   # the backends through the ports they publish on the host, like on the real app server.
   alloy:
-    image: grafana/alloy:v1.20.1@sha256:2aa2099af76c0098d4af7a4d6e48f86cb66dc1a000222ad927a1c67c6542d13f
+    image: grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
     restart: unless-stopped
     command:
       - run
