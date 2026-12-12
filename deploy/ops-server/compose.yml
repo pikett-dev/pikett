@@ -34,7 +34,7 @@ services:
   victoria-traces:
     restart: unless-stopped
     mem_limit: 384m
-    image: victoriametrics/victoria-traces:v0.12.0@sha256:80919fcc85cc6dd87f598d20ccf42d0ab1120de8f25d4dcf08c5ea2515a496ba
+    image: victoriametrics/victoria-traces:v0.13.0@sha256:3018df8f99429d7d3029167ab9f70848bf0a778c31c49dff16c86c7e34759fbd
     command:
       - -storageDataPath=/vtraces
       - -retentionPeriod=14d
