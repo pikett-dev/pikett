@@ -21,7 +21,7 @@ services:
   victoria-metrics:
     restart: unless-stopped
     mem_limit: 768m
-    image: victoriametrics/victoria-metrics:v1.154.0@sha256:4bd592341587d669b7f57d54bbb82bd21ac8675f4e24234b7703a7c0f85197d8
+    image: victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af
     command:
       - -storageDataPath=/storage
       - -retentionPeriod=90d
