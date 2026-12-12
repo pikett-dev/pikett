@@ -48,7 +48,7 @@ services:
   vmalert:
     restart: unless-stopped
     mem_limit: 128m
-    image: victoriametrics/vmalert:v1.154.0@sha256:f11d77f9ff68dfd63c871d0e59ae7b479f9c3fd0e8a685fef690fb88b794d938
+    image: victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1
     depends_on:
       - victoria-metrics
     command:
