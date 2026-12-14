@@ -31,6 +31,7 @@ Green minor, patch, digest and pin updates from Renovate merge without the maint
 ## Numbers
 - Release cadence: driven by commits, at most one open Release PR.
 - Renovate: one schedule window per week (6 h), `minimumReleaseAge` 3 days (unchanged).
+- CI: every push to `main` also runs `ci.yml` once on the open Release PR (about 3 minutes; `concurrency` cancels a superseded run). On a Monday with five automerges that is five extra runs.
 
 ## Contracts
 - `renovate.json`: `timezone`, `schedule`, `platformAutomerge`, one custom manager, two new package rules. The existing rules stay unchanged.
