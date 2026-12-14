@@ -1,6 +1,6 @@
 # PLAN #108
 
-Status: DRAFT
+Status: APPROVED (maintainer, 2026-12-14)
 
 ## Files
 - `renovate.json`

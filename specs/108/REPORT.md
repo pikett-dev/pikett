@@ -3,7 +3,7 @@
 Risk tier: High
 
 ## Deviations from the plan
-The plan is still DRAFT (not approved), so this compares with the issue.
+The spec and plan were approved after the build (same day), so this compares with the issue.
 
 | | Issue said | Implemented | Reason | Source | Risk |
 | --- | --- | --- | --- | --- | --- |

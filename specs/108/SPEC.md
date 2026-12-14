@@ -1,6 +1,6 @@
 # SPEC #108: Automatic dependency updates and releases
 
-Status: DRAFT
+Status: APPROVED (maintainer, 2026-12-14)
 Risk tier: High (`.github/workflows/`, branch protection)
 
 ## Goal
