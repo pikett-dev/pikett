@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:   # release.yml starts it on the Release PR, whose GITHUB_TOKEN pushes start no workflow
 
 permissions:
   contents: read
+
+concurrency:   # a newer run on the same PR branch replaces the older one; runs on main all finish
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   secrets:

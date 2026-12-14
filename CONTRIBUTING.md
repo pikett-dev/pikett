@@ -47,6 +47,7 @@ uv run pytest
 - One topic per pull request. Describe what changes for an operator: new settings, new migrations, changed alerts.
 - Add a line to `CHANGELOG.md` under "Unreleased".
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `chore:`).
+- Releases come from the commit messages: release-please keeps a Release PR open on `main`, and a `feat`, `fix`, `perf`, `revert` or `deps` commit puts it into the next release (`feat` raises the minor version while Pikett is 0.x, `fix` the patch). Renovate writes `fix(deps)` for the Python runtime dependencies in `pyproject.toml`, so those count. `chore`, `docs`, `test`, `ci` and `refactor` commits, Renovate's `chore(deps)` for images, actions and dev dependencies among them, cause no release on their own; they ship with the next one. Merging the Release PR tags `vX.Y.Z` and creates the GitHub release.
 - By submitting a pull request you agree that your contribution is licensed under the Apache License 2.0.
 
 ## Good first contributions

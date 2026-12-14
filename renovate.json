@@ -2,7 +2,11 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", ":dependencyDashboard", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
   "minimumReleaseAge": "3 days",
+  "timezone": "Europe/Vienna",
+  "schedule": ["* 0-5 * * 1"],
+  "platformAutomerge": true,
   "labels": ["dependencies"],
+  "ignorePaths": ["**/node_modules/**", "**/bower_components/**", "**/vendor/**", "**/examples/**", "**/__tests__/**", "**/test/**", "**/__fixtures__/**"],
   "customManagers": [
     {
       "customType": "regex",
@@ -10,6 +14,14 @@
       "managerFilePatterns": ["/^deploy/host-agent/ops-collect\\.env\\.example$/", "/^deploy/host-agent/ops-collect\\.py$/"],
       "matchStrings": ["aquasec/trivy:(?<currentValue>[0-9][0-9.]*)(@(?<currentDigest>sha256:[a-f0-9]+))?"],
       "depNameTemplate": "aquasec/trivy",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "vmalert-tool runs only in the tests; it must have the version of vmalert (tests/test_config_files.py checks it)",
+      "managerFilePatterns": ["/^tests/test_config_files\\.py$/"],
+      "matchStrings": ["victoriametrics/vmalert-tool:(?<currentValue>v[0-9][0-9.]*)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "depNameTemplate": "victoriametrics/vmalert-tool",
       "datasourceTemplate": "docker"
     }
   ],
@@ -37,6 +49,21 @@
       "matchPackageNames": ["python"],
       "matchUpdateTypes": ["major", "minor"],
       "enabled": false
+    },
+    {
+      "description": "Minor, patch, digest and pin updates merge by themselves (GitHub auto-merge, so only after the required checks are green); majors stay manual",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "automerge": true
+    },
+    {
+      "description": "release-please-action is the only action with write access (tags, releases); its updates stay manual",
+      "matchPackageNames": ["googleapis/release-please-action"],
+      "automerge": false
+    },
+    {
+      "description": "All VictoriaMetrics images, and vmalert-tool in the tests, move in one PR, so vmalert and vmalert-tool keep the same version",
+      "matchPackageNames": ["victoriametrics/**"],
+      "groupName": "VictoriaMetrics"
     }
   ]
 }
