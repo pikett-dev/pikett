@@ -28,10 +28,11 @@ jobs:
       # Pushes made with GITHUB_TOKEN start no workflow, so the required checks would never
       # run on the Release PR. A workflow_dispatch is the exception; its check runs attach to
       # the head commit of the Release PR and count for the branch protection.
+      # GitHub evaluates env before if, so fromJSON needs a fallback when there is no Release PR.
       - name: run ci on the Release PR
-        if: steps.release.outputs.prs_created == 'true'
+        if: steps.release.outputs.prs_created == 'true' && steps.release.outputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
         run: gh workflow run ci.yml --ref "$BRANCH"
