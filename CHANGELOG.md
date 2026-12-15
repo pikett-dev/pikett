@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## Unreleased
 
 - **Releases and dependency updates run by themselves** (#108). No settings or schema changes. Renovate merges minor, patch, digest and pin updates once the required checks are green (majors stay manual), groups all VictoriaMetrics images in one PR and keeps the vmalert-tool test image at the vmalert version. It opens PRs on Monday mornings (Europe/Vienna). Releases come from release-please: a Release PR collects `feat` and `fix` commits, and merging it creates the tag and a GitHub release.
+- **Fix: the `release` workflow no longer fails on a push to `main` without a releasable commit** (#110). With no Release PR, release-please leaves its `pr` output empty, and the step that starts the checks on the Release PR crashed on it although it was skipped. No settings or schema changes.
 
 ## 0.9.3 - 2026-12-11
 
