@@ -30,7 +30,11 @@ Python 3.12+, FastAPI, pydantic-settings, SQLAlchemy async on Postgres 18, Slack
 - Keep modules small; maintain modularity even for small features.
 - Every container setup has its own `COMPOSE_PROJECT_NAME` / compose `name:`.
 - Never deploy, publish a release, merge or push `main` or tags. Commit (Conventional Commits) on a feature branch; push it and open a pull request only after the maintainer confirms each time.
-- **Releases.** Recommend a release when changes that matter to an operator (features, fixes, migrations, settings) are on `main` since the last tag: name the version (Semantic Versioning), what is in it and the upgrade steps. After a yes, make the release commit (`chore: release X.Y.Z`: `pyproject.toml`, `uv.lock`, `CHANGELOG.md`) and the annotated tag `vX.Y.Z` with that message; the maintainer pushes both.
+- **Releases** come from release-please (`.github/workflows/release.yml`, `release-please-config.json`). Never tag by hand.
+  - What releases: `feat`, `fix`, `perf`, `revert` and `deps` commits on `main` open or update the Release PR (`chore: release X.Y.Z`). Renovate writes `fix(deps)` for Python runtime dependencies; its `chore(deps)` (images, actions, dev dependencies) and the other hidden types cause no release.
+  - Agent: recommend a release when changes that matter to an operator (features, fixes, migrations, settings) are on `main` since the last tag: the version, what is in it, the upgrade steps. After a yes, move the hand-written notes from "Unreleased" in `CHANGELOG.md` into the new version section on the Release PR branch (release-please inserts its entry, headed `## [X.Y.Z](compare link) (date)`, below "Unreleased") and leave "Unreleased" empty.
+  - Maintainer: pushes that commit and merges the Release PR, which creates the tag `vX.Y.Z` and the GitHub release.
+  - Trap: release-please rebuilds the branch with every push to `main`, which drops the moved notes; check they are still there right before the merge.
 - Reuse what exists first. Touch only what was asked for. Never weaken a test to make it pass.
 
 ## Workflow

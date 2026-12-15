@@ -1,0 +1,37 @@
+name: release
+
+# release-please keeps a Release PR open with the next version and its changelog
+# (release-please-config.json); merging it tags vX.Y.Z and creates the GitHub release.
+# Which commits cause a release: CONTRIBUTING.md, "Pull requests".
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: release-please
+    permissions:
+      contents: write        # tag and GitHub release
+      pull-requests: write   # the Release PR
+      issues: write          # labels on the Release PR
+      actions: write         # start ci.yml on the Release PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        id: release
+      # Pushes made with GITHUB_TOKEN start no workflow, so the required checks would never
+      # run on the Release PR. A workflow_dispatch is the exception; its check runs attach to
+      # the head commit of the Release PR and count for the branch protection.
+      - name: run ci on the Release PR
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+        run: gh workflow run ci.yml --ref "$BRANCH"

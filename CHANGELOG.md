@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## Unreleased
 
+- **Releases and dependency updates run by themselves** (#108). No settings or schema changes. Renovate merges minor, patch, digest and pin updates once the required checks are green (majors stay manual), groups all VictoriaMetrics images in one PR and keeps the vmalert-tool test image at the vmalert version. It opens PRs on Monday mornings (Europe/Vienna). Releases come from release-please: a Release PR collects `feat` and `fix` commits, and merging it creates the tag and a GitHub release.
+
 ## 0.9.3 - 2026-12-11
 
 No settings or schema changes. One step on every server that runs the collector: Trivy moves to 0.77.0 on the ops server, so set the client image to the same version in `/etc/ops-collect.env` (add the line if it is missing: the default in the installed `ops-collect.py` changes only when the collector is installed again), or the scans run with a client older than the server:
