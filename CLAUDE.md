@@ -91,7 +91,7 @@ This repository is public: evidence uses placeholders, and logs and screenshots 
 
 ### Bugs
 
-First a test that fails because of the bug, committed on its own. Then the fix, without changing that test. The gate applies to the head of the branch; merge such a pull request without squashing. If no test can show the bug (documentation, deploy scripts), say so in the pull request and give other evidence.
+First a test that fails because of the bug, committed on its own. Then the fix, without changing that test. The gate applies to the head of the branch. Pull requests are squash-merged, so the failing-test commit is visible in the pull request, not on `main`. If no test can show the bug (documentation, deploy scripts), say so in the pull request and give other evidence.
 
 ### Learning
 
