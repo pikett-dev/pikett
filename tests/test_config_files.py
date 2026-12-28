@@ -20,7 +20,7 @@ ALLOY = ROOT / "deploy" / "app-host" / "alloy"
 RULE_TESTS = Path(__file__).parent / "vmalert"
 # Only the tests use vmalert-tool, so it is pinned here; keep its version equal to the vmalert pin in OPS_COMPOSE.
 VMALERT_TOOL = (
-    "victoriametrics/vmalert-tool:v1.154.0@sha256:f7625a4441ab53a08c7aed5464149ce962fe00f91b5da75c911df56c09e3c2e7"
+    "victoriametrics/vmalert-tool:v1.159.0@sha256:22580bb624e72c479cacf7b7bb69d416b1ee856c2a0b7e8016cd2d63168e25cf"
 )
 
 

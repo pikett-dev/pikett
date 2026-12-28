@@ -8,7 +8,7 @@ services:
   victoria-logs:
     restart: unless-stopped
     mem_limit: 512m
-    image: victoriametrics/victoria-logs:v1.53.0@sha256:251121fa882af99b95ba0c230a4a2f412ea602d2698c64a96c58dc9842bb755d
+    image: victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
     command:
       - -storageDataPath=/vlogs
       - -retentionPeriod=30d
@@ -21,7 +21,7 @@ services:
   victoria-metrics:
     restart: unless-stopped
     mem_limit: 768m
-    image: victoriametrics/victoria-metrics:v1.154.0@sha256:4bd592341587d669b7f57d54bbb82bd21ac8675f4e24234b7703a7c0f85197d8
+    image: victoriametrics/victoria-metrics:v1.159.0@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14
     command:
       - -storageDataPath=/storage
       - -retentionPeriod=90d
@@ -34,7 +34,7 @@ services:
   victoria-traces:
     restart: unless-stopped
     mem_limit: 384m
-    image: victoriametrics/victoria-traces:v0.12.0@sha256:80919fcc85cc6dd87f598d20ccf42d0ab1120de8f25d4dcf08c5ea2515a496ba
+    image: victoriametrics/victoria-traces:v0.13.0@sha256:3018df8f99429d7d3029167ab9f70848bf0a778c31c49dff16c86c7e34759fbd
     command:
       - -storageDataPath=/vtraces
       - -retentionPeriod=14d
@@ -48,7 +48,7 @@ services:
   vmalert:
     restart: unless-stopped
     mem_limit: 128m
-    image: victoriametrics/vmalert:v1.154.0@sha256:f11d77f9ff68dfd63c871d0e59ae7b479f9c3fd0e8a685fef690fb88b794d938
+    image: victoriametrics/vmalert:v1.159.0@sha256:def50f99c54475118ef0d03f0f06e0675fed67a90e7eb5bcf9ead2f12a0c795c
     depends_on:
       - victoria-metrics
     command:
