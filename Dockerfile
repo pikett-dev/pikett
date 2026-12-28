@@ -1,4 +1,4 @@
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 /uv /usr/local/bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
@@ -9,7 +9,7 @@ COPY app ./app
 COPY runner ./runner
 RUN chmod -R a+rX /app/app /app/runner && chmod a+r /app/pyproject.toml
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 ARG SERVICE_VERSION=dev
 # git and osv-scanner for the nightly OSV scan of the repositories (app/security/osv.py).
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
